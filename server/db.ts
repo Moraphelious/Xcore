@@ -5,9 +5,34 @@ dotenv.config();
 
 const { Pool } = pg;
 
-const connectionString =
-  process.env.DATABASE_URL ||
-  'postgresql://xcore:xcore_secret@localhost:5432/xcore_db';
+const LOCAL_FALLBACK = 'postgresql://xcore:xcore_secret@localhost:5432/xcore_db';
+
+/**
+ * Vercel's Neon/Postgres integrations may inject variables with a custom prefix
+ * (e.g. database "db-neon-xcore" -> DB_NEON_XCORE_DATABASE_URL). Detect them all.
+ */
+function resolveConnectionString(): { url: string; source: string } {
+  const preferred = [
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'DATABASE_URL_UNPOOLED',
+    'POSTGRES_URL_NON_POOLING',
+    'POSTGRES_PRISMA_URL',
+  ];
+  for (const key of preferred) {
+    if (process.env[key]) return { url: process.env[key] as string, source: key };
+  }
+  const suffixes = ['_DATABASE_URL', '_POSTGRES_URL', '_DATABASE_URL_UNPOOLED', '_POSTGRES_URL_NON_POOLING'];
+  for (const suffix of suffixes) {
+    const key = Object.keys(process.env).find((k) => k.endsWith(suffix) && process.env[k]);
+    if (key) return { url: process.env[key] as string, source: key };
+  }
+  return { url: LOCAL_FALLBACK, source: 'local-fallback' };
+}
+
+const resolved = resolveConnectionString();
+const connectionString = resolved.url;
+export const connectionSource = resolved.source;
 
 const isLocalHost =
   connectionString.includes('@localhost') ||
@@ -43,11 +68,29 @@ export async function checkDbHealth(): Promise<{
   ok: boolean;
   postgisVersion?: string;
   runtime: string;
+  envSource: string;
+  schemaReady: boolean;
+  hint?: string;
 }> {
+  const runtime = isServerless ? 'vercel-serverless' : 'node-server';
+  if (isServerless && connectionSource === 'local-fallback') {
+    return {
+      ok: false,
+      runtime,
+      envSource: connectionSource,
+      schemaReady: false,
+      hint: 'Chưa có biến DATABASE_URL (hoặc *_DATABASE_URL / POSTGRES_URL) trên Vercel. Thêm biến rồi Redeploy.',
+    };
+  }
   const res = await pool.query('SELECT PostGIS_Version() AS version');
+  const tbl = await pool.query("SELECT to_regclass('public.game_catalog') IS NOT NULL AS ready");
+  const schemaReady = Boolean(tbl.rows[0]?.ready);
   return {
-    ok: true,
+    ok: schemaReady,
     postgisVersion: res.rows[0]?.version,
-    runtime: isServerless ? 'vercel-serverless' : 'node-server',
+    runtime,
+    envSource: connectionSource,
+    schemaReady,
+    hint: schemaReady ? undefined : 'Đã kết nối DB nhưng chưa có bảng. Hãy chạy db/supabase_neon_full_setup.sql trong Neon SQL Editor.',
   };
 }
