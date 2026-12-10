@@ -1,0 +1,22 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: xcore-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-xcore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-xcore_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-xcore_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - xcore_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xcore} -d ${POSTGRES_DB:-xcore_db}"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  xcore_pgdata:
