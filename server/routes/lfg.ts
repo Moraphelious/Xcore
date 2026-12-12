@@ -109,28 +109,20 @@ lfgRouter.get('/', async (req, res) => {
                 'avatar_initials', mu.avatar_initials,
                 'avatar_tone', mu.avatar_tone,
                 'selected_role', lm.selected_role,
-                'ign_for_game', (
-                  SELECT lga.ign_display
-                  FROM linked_game_accounts lga
-                  WHERE lga.user_id = mu.id AND lga.game_slug = lp.game_slug
-                  LIMIT 1
-                ),
-                'rank_for_game', (
-                  SELECT lga.current_rank
-                  FROM linked_game_accounts lga
-                  WHERE lga.user_id = mu.id AND lga.game_slug = lp.game_slug
-                  LIMIT 1
-                ),
-                'verification_tier', (
-                  SELECT lga.verification_tier
-                  FROM linked_game_accounts lga
-                  WHERE lga.user_id = mu.id AND lga.game_slug = lp.game_slug
-                  LIMIT 1
-                )
+                'ign_for_game', lga.ign_display,
+                'rank_for_game', lga.current_rank,
+                'verification_tier', lga.verification_tier
               ) ORDER BY lm.joined_at ASC
             )
             FROM lfg_members lm
             JOIN users mu ON mu.id = lm.user_id
+            LEFT JOIN LATERAL (
+              SELECT lga.ign_display, lga.current_rank, lga.verification_tier
+              FROM linked_game_accounts lga
+              WHERE lga.user_id = mu.id AND lga.game_slug = lp.game_slug
+              ORDER BY lga.created_at ASC
+              LIMIT 1
+            ) lga ON TRUE
             WHERE lm.party_id = lp.id
           ),
           '[]'::json
@@ -143,7 +135,8 @@ lfgRouter.get('/', async (req, res) => {
       JOIN users hu ON hu.id = lp.host_id
       LEFT JOIN cyber_venues cv ON cv.id = lp.venue_id
       ${whereClause}
-      ${orderClause}`,
+      ${orderClause}
+      LIMIT 60`,
       params
     );
 
@@ -196,7 +189,7 @@ lfgRouter.post('/', async (req, res) => {
         String(title).trim(),
         gameSlug,
         String(modeLabel || (isOfflineLan ? 'Offline LAN / Cafe' : 'Ranked Online')).trim(),
-        cityCode || 'HN',
+        cityCode || req.authUser?.city_code || 'HN',
         Boolean(isOfflineLan),
         isOfflineLan && venueId ? venueId : null,
         Number(maxSlots || 5),

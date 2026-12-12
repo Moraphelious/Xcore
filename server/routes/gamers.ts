@@ -19,9 +19,23 @@ gamersRouter.get('/games', async (_req, res) => {
   }
 });
 
-// GET /api/gamers - List Gamer Profiles (with linked PC & Mobile accounts)
-gamersRouter.get('/', async (_req, res) => {
+// GET /api/gamers - List Gamer Profiles (with linked PC & Mobile accounts, limited for scale)
+gamersRouter.get('/', async (req, res) => {
   try {
+    const rawSearch = String(req.query.search || '').trim();
+    const rawLimit = Number(req.query.limit || 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, rawLimit), 100) : 50;
+
+    const params: unknown[] = [];
+    const conditions: string[] = ['COALESCE(u.is_active, TRUE) = TRUE'];
+    if (rawSearch) {
+      params.push(`%${rawSearch}%`);
+      conditions.push(
+        `(u.username ILIKE $${params.length} OR u.display_name ILIKE $${params.length} OR u.district_name ILIKE $${params.length})`
+      );
+    }
+    params.push(limit);
+
     const result = await pool.query(
       `SELECT
         u.id,
@@ -30,6 +44,7 @@ gamersRouter.get('/', async (_req, res) => {
         u.avatar_initials,
         u.avatar_tone,
         u.city_code,
+        COALESCE(ar.name, u.city_code) AS region_name,
         u.district_name,
         u.bio,
         u.play_schedule,
@@ -79,8 +94,11 @@ gamersRouter.get('/', async (_req, res) => {
         ) AS linked_accounts
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
-      WHERE COALESCE(u.is_active, TRUE) = TRUE
-      ORDER BY u.karma_score DESC`
+      LEFT JOIN admin_regions ar ON ar.code = u.city_code
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY u.karma_score DESC
+      LIMIT $${params.length}`,
+      params
     );
 
     res.json({ gamers: result.rows });

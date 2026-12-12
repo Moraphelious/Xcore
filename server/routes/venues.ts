@@ -7,7 +7,127 @@ import {
 
 export const venuesRouter = Router();
 
-// GET /api/venues - Spatial & Vietnam-specific CyberMap search
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// GET /api/venues/pins - Lightweight Thin Pins for 0ms client cache & Delta Sync
+venuesRouter.get('/pins', async (req, res) => {
+  try {
+    const { city, bbox, since, lat, lng, limit } = req.query;
+
+    const params: unknown[] = [];
+    const conditions: string[] = [];
+
+    const userLat = lat !== undefined && lat !== '' ? Number(lat) : req.authUser?.home_lat ?? null;
+    const userLng = lng !== undefined && lng !== '' ? Number(lng) : req.authUser?.home_lng ?? null;
+
+    const regionCode = city ? String(city).trim().toUpperCase() : 'ALL';
+    if (regionCode && regionCode !== 'ALL') {
+      params.push(regionCode);
+      conditions.push(`cv.city_code = $${params.length}`);
+    }
+
+    if (bbox && String(bbox).includes(',')) {
+      const parts = String(bbox).split(',').map((n) => Number(n.trim()));
+      if (parts.length === 4 && parts.every((n) => Number.isFinite(n))) {
+        const [minLng, minLat, maxLng, maxLat] = parts;
+        params.push(minLng, minLat, maxLng, maxLat);
+        const p1 = params.length - 3;
+        const p2 = params.length - 2;
+        const p3 = params.length - 1;
+        const p4 = params.length;
+        conditions.push(
+          `ST_Intersects(cv.location::geometry, ST_MakeEnvelope($${p1}::float8, $${p2}::float8, $${p3}::float8, $${p4}::float8, 4326))`
+        );
+      }
+    }
+
+    let isDelta = false;
+    if (since && String(since).trim()) {
+      const sinceDate = new Date(String(since).trim());
+      if (!Number.isNaN(sinceDate.getTime())) {
+        isDelta = true;
+        params.push(sinceDate.toISOString());
+        conditions.push(`cv.updated_at > $${params.length}::timestamptz`);
+      }
+    }
+
+    let distanceSelect = 'NULL::float8 AS user_distance_meters';
+    if (
+      userLat !== null &&
+      userLng !== null &&
+      Number.isFinite(userLat) &&
+      Number.isFinite(userLng)
+    ) {
+      params.push(userLng, userLat);
+      distanceSelect = `ROUND(ST_Distance(cv.location, ST_SetSRID(ST_MakePoint($${params.length - 1}::float8, $${params.length}::float8), 4326)::geography)::numeric, 0)::float8 AS user_distance_meters`;
+    }
+
+    const parsedLimit = Number(limit || 500);
+    const safeLimit = Number.isFinite(parsedLimit)
+      ? Math.min(Math.max(1, parsedLimit), 1000)
+      : 500;
+    params.push(safeLimit);
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const pinsRes = await pool.query(
+      `SELECT
+        cv.id,
+        cv.slug,
+        cv.name,
+        cv.venue_scale,
+        cv.city_code,
+        cv.district_name,
+        cv.area_alias,
+        cv.street_address,
+        cv.alley_access_type,
+        ST_Y(cv.location::geometry)::float8 AS lat,
+        ST_X(cv.location::geometry)::float8 AS lng,
+        ${distanceSelect},
+        cv.total_pcs,
+        cv.min_price_vnd,
+        cv.max_price_vnd,
+        cv.night_combo_vnd,
+        cv.is_24h,
+        cv.has_mobile_wifi_lounge,
+        cv.verification_status,
+        cv.trust_score::float8 AS trust_score,
+        cv.verified_voter_count,
+        cv.gps_checkin_count,
+        cv.updated_at
+      FROM cyber_venues cv
+      ${whereClause}
+      ORDER BY
+        CASE cv.verification_status
+          WHEN 'official_partner' THEN 1
+          WHEN 'community_verified' THEN 2
+          WHEN 'pending_review' THEN 3
+          ELSE 4
+        END,
+        cv.trust_score DESC
+      LIMIT $${params.length}`,
+      params
+    );
+
+    if (!userLat && !isDelta) {
+      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=300');
+    }
+
+    res.json({
+      rules: VERIFICATION_RULES,
+      serverTime: new Date().toISOString(),
+      delta: isDelta,
+      regionCode,
+      pins: pinsRes.rows,
+    });
+  } catch (err) {
+    console.error('Error fetching venue pins:', err);
+    res.status(500).json({ error: 'Lỗi truy vấn ghim bản đồ CyberMap.' });
+  }
+});
+
+// GET /api/venues - Spatial & Vietnam-specific CyberMap search (limited for Vercel payload budget)
 venuesRouter.get('/', async (req, res) => {
   try {
     const {
@@ -21,6 +141,7 @@ venuesRouter.get('/', async (req, res) => {
       search,
       lat,
       lng,
+      limit,
     } = req.query;
 
     const params: unknown[] = [];
@@ -71,7 +192,7 @@ venuesRouter.get('/', async (req, res) => {
     if (search && String(search).trim()) {
       params.push(`%${String(search).trim()}%`);
       conditions.push(
-        `(cv.name ILIKE $${params.length} OR cv.district_name ILIKE $${params.length} OR cv.street_address ILIKE $${params.length} OR cv.alley_landmark_note ILIKE $${params.length})`
+        `(cv.name ILIKE $${params.length} OR cv.district_name ILIKE $${params.length} OR COALESCE(cv.area_alias, '') ILIKE $${params.length} OR cv.street_address ILIKE $${params.length} OR cv.alley_landmark_note ILIKE $${params.length})`
       );
     }
 
@@ -80,6 +201,12 @@ venuesRouter.get('/', async (req, res) => {
       params.push(userLng, userLat);
       distanceSelect = `ROUND(ST_Distance(cv.location, ST_SetSRID(ST_MakePoint($${params.length - 1}::float8, $${params.length}::float8), 4326)::geography)::numeric, 0)::float8 AS user_distance_meters`;
     }
+
+    const parsedLimit = Number(limit || 100);
+    const safeLimit = Number.isFinite(parsedLimit)
+      ? Math.min(Math.max(1, parsedLimit), 200)
+      : 100;
+    params.push(safeLimit);
 
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -92,6 +219,7 @@ venuesRouter.get('/', async (req, res) => {
         cv.venue_scale,
         cv.city_code,
         cv.district_name,
+        cv.area_alias,
         cv.ward_name,
         cv.street_address,
         cv.alley_access_type,
@@ -116,6 +244,7 @@ venuesRouter.get('/', async (req, res) => {
         cv.gps_checkin_count,
         cv.flag_count,
         cv.verified_at,
+        cv.updated_at,
         cv.created_at,
         u.username AS submitter_username,
         u.display_name AS submitter_display_name,
@@ -164,9 +293,13 @@ venuesRouter.get('/', async (req, res) => {
                 'created_at', vv.created_at
               ) ORDER BY vv.created_at DESC
             )
-            FROM venue_verifications vv
+            FROM (
+              SELECT * FROM venue_verifications
+              WHERE venue_id = cv.id
+              ORDER BY created_at DESC
+              LIMIT 20
+            ) vv
             JOIN users vu ON vu.id = vv.user_id
-            WHERE vv.venue_id = cv.id
           ),
           '[]'::json
         ) AS verifications
@@ -181,6 +314,7 @@ venuesRouter.get('/', async (req, res) => {
           ELSE 4
         END,
         cv.trust_score DESC
+      LIMIT $${params.length}
     `;
 
     const result = await pool.query(sql, params);
@@ -191,6 +325,144 @@ venuesRouter.get('/', async (req, res) => {
   } catch (err) {
     console.error('Error fetching venues:', err);
     res.status(500).json({ error: 'Lỗi truy vấn bản đồ PostGIS.' });
+  }
+});
+
+// GET /api/venues/:id - Full single-venue detail on demand (zones, landmarks & verification logs)
+venuesRouter.get('/:id', async (req, res) => {
+  try {
+    const venueId = String(req.params.id);
+    if (!UUID_REGEX.test(venueId)) {
+      res.status(404).json({ error: 'Không tìm thấy quán nét theo mã định danh.' });
+      return;
+    }
+
+    const userLat = req.query.lat ? Number(req.query.lat) : req.authUser?.home_lat ?? null;
+    const userLng = req.query.lng ? Number(req.query.lng) : req.authUser?.home_lng ?? null;
+
+    const params: unknown[] = [venueId];
+    let distanceSelect = 'NULL::float8 AS user_distance_meters';
+    if (
+      userLat !== null &&
+      userLng !== null &&
+      Number.isFinite(userLat) &&
+      Number.isFinite(userLng)
+    ) {
+      params.push(userLng, userLat);
+      distanceSelect = `ROUND(ST_Distance(cv.location, ST_SetSRID(ST_MakePoint($2::float8, $3::float8), 4326)::geography)::numeric, 0)::float8 AS user_distance_meters`;
+    }
+
+    const result = await pool.query(
+      `SELECT
+        cv.id,
+        cv.slug,
+        cv.name,
+        cv.venue_scale,
+        cv.city_code,
+        cv.district_name,
+        cv.area_alias,
+        cv.ward_name,
+        cv.street_address,
+        cv.alley_access_type,
+        cv.alley_landmark_note,
+        cv.parking_note,
+        ST_Y(cv.location::geometry)::float8 AS lat,
+        ST_X(cv.location::geometry)::float8 AS lng,
+        ${distanceSelect},
+        cv.total_pcs,
+        cv.min_price_vnd,
+        cv.max_price_vnd,
+        cv.night_combo_vnd,
+        cv.billing_software,
+        cv.is_24h,
+        cv.has_mobile_wifi_lounge,
+        cv.amenities,
+        cv.supported_games,
+        cv.cover_image_url,
+        cv.verification_status,
+        cv.trust_score::float8 AS trust_score,
+        cv.verified_voter_count,
+        cv.gps_checkin_count,
+        cv.flag_count,
+        cv.verified_at,
+        cv.updated_at,
+        cv.created_at,
+        u.username AS submitter_username,
+        u.display_name AS submitter_display_name,
+        (
+          SELECT COUNT(*)::int
+          FROM lfg_parties lp
+          WHERE lp.venue_id = cv.id AND lp.status = 'open'
+        ) AS open_lfg_count,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'id', vz.id,
+                'zone_name', vz.zone_name,
+                'price_per_hour_vnd', vz.price_per_hour_vnd,
+                'pc_count', vz.pc_count,
+                'cpu_spec', vz.cpu_spec,
+                'gpu_spec', vz.gpu_spec,
+                'ram_gb', vz.ram_gb,
+                'monitor_hz', vz.monitor_hz,
+                'monitor_spec', vz.monitor_spec,
+                'gear_spec', vz.gear_spec
+              ) ORDER BY vz.price_per_hour_vnd DESC
+            )
+            FROM venue_zones vz
+            WHERE vz.venue_id = cv.id
+          ),
+          '[]'::json
+        ) AS zones,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'id', vv.id,
+                'user_id', vv.user_id,
+                'username', vu.username,
+                'display_name', vu.display_name,
+                'scout_title', vu.scout_title,
+                'vote_type', vv.vote_type,
+                'distance_meters', vv.distance_meters,
+                'is_gps_verified', vv.is_gps_verified,
+                'has_photo_proof', vv.has_photo_proof,
+                'price_confirmed_vnd', vv.price_confirmed_vnd,
+                'applied_score', vv.applied_score,
+                'comment', vv.comment,
+                'created_at', vv.created_at
+              ) ORDER BY vv.created_at DESC
+            )
+            FROM (
+              SELECT * FROM venue_verifications
+              WHERE venue_id = cv.id
+              ORDER BY created_at DESC
+              LIMIT 25
+            ) vv
+            JOIN users vu ON vu.id = vv.user_id
+          ),
+          '[]'::json
+        ) AS verifications
+      FROM cyber_venues cv
+      LEFT JOIN users u ON u.id = cv.submitted_by
+      WHERE cv.id = $1::uuid
+      LIMIT 1`,
+      params
+    );
+
+    if (result.rowCount === 0) {
+      res.status(404).json({ error: 'Không tìm thấy địa điểm quán nét này.' });
+      return;
+    }
+
+    res.json({
+      rules: VERIFICATION_RULES,
+      venue: result.rows[0],
+    });
+  } catch (err) {
+    console.error('Error fetching venue detail:', err);
+    res.status(500).json({ error: 'Không tải được chi tiết quán nét.' });
   }
 });
 
@@ -268,24 +540,25 @@ venuesRouter.post('/', async (req, res) => {
 
     const insertRes = await client.query(
       `INSERT INTO cyber_venues (
-        slug, name, venue_scale, city_code, district_name, ward_name, street_address,
+        slug, name, venue_scale, city_code, district_name, area_alias, ward_name, street_address,
         alley_access_type, alley_landmark_note, parking_note, location,
         total_pcs, min_price_vnd, max_price_vnd, night_combo_vnd, billing_software,
         is_24h, has_mobile_wifi_lounge, amenities, supported_games, cover_image_url,
         verification_status, submitted_by
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, ST_SetSRID(ST_MakePoint($11::float8, $12::float8), 4326)::geography,
-        $13, $14, $15, $16, $17,
-        $18, $19, $20, $21, $22,
-        'pending_review', $23
+        $1, $2, $3, $4, $5, $6, $7, $8,
+        $9, $10, $11, ST_SetSRID(ST_MakePoint($12::float8, $13::float8), 4326)::geography,
+        $14, $15, $16, $17, $18,
+        $19, $20, $21, $22, $23,
+        'pending_review', $24
       )
       RETURNING id`,
       [
         slug,
         String(name).trim(),
         venueScale || 'net_co',
-        cityCode,
+        String(cityCode).trim().toUpperCase(),
+        String(districtName).trim(),
         String(districtName).trim(),
         String(wardName || '').trim(),
         String(streetAddress).trim(),

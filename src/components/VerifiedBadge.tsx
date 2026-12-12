@@ -7,9 +7,13 @@ import type {
 export function VenueVerificationBadge({
   status,
   compact = false,
+  gpsCount,
+  minGpsRequired = 2,
 }: {
   status: VerificationStatus;
   compact?: boolean;
+  gpsCount?: number;
+  minGpsRequired?: number;
 }) {
   if (status === 'official_partner') {
     return (
@@ -41,7 +45,10 @@ export function VenueVerificationBadge({
       title="Địa điểm mới do game thủ đóng góp — Cần đủ xác nhận & GPS Check-in thực tế để lên Tích Xanh"
     >
       <Clock size={12} strokeWidth={2.2} />
-      {!compact && 'Chờ Duyệt Cộng Đồng'}
+      {!compact &&
+        (typeof gpsCount === 'number'
+          ? `Chờ GPS (${gpsCount}/${minGpsRequired})`
+          : 'Chờ Duyệt Cộng Đồng')}
     </span>
   );
 }

@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Award, Copy, Link2, LocateFixed, MapPin, Plus, Share2, Shield, X } from 'lucide-react';
-import { CITY_META, xcoreApi } from '../api/client';
-import type { GameCatalogItem, GamerProfile } from '../types/xcore';
+import { Award, Copy, Link2, LocateFixed, MapPin, Plus, Search, Share2, Shield, X } from 'lucide-react';
+import { getRegionMeta, xcoreApi } from '../api/client';
+import type { AdminRegion, GameCatalogItem, GamerProfile } from '../types/xcore';
 import { AccountTierBadge, PlatformBadge } from './VerifiedBadge';
 
 interface GamerPassportViewProps {
   gamers: GamerProfile[];
   currentGamer: GamerProfile | null;
   games: GameCatalogItem[];
+  regions?: AdminRegion[];
   onUpdateGpsLocation: () => Promise<void>;
   updatingGps: boolean;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
@@ -19,6 +20,7 @@ export function GamerPassportView({
   gamers,
   currentGamer,
   games,
+  regions = [],
   onUpdateGpsLocation,
   updatingGps,
   onRequireAuth,
@@ -26,6 +28,7 @@ export function GamerPassportView({
   onNotify,
 }: GamerPassportViewProps) {
   const [inspectedGamerId, setInspectedGamerId] = useState<string | null>(null);
+  const [gamerSearch, setGamerSearch] = useState('');
   const [platformTab, setPlatformTab] = useState<'ALL' | 'PC' | 'MOBILE'>('ALL');
   const [showLinkModal, setShowLinkModal] = useState(false);
 
@@ -46,6 +49,19 @@ export function GamerPassportView({
     }
     return currentGamer || gamers[0] || null;
   }, [gamers, inspectedGamerId, currentGamer]);
+
+  const filteredDirectory = useMemo(() => {
+    const q = gamerSearch.trim().toLowerCase();
+    if (!q) return gamers.slice(0, 6);
+    return gamers
+      .filter(
+        (g) =>
+          g.username.toLowerCase().includes(q) ||
+          g.display_name.toLowerCase().includes(q) ||
+          g.district_name.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [gamers, gamerSearch]);
 
   const isOwnPassport = Boolean(
     displayedGamer && currentGamer && displayedGamer.id === currentGamer.id
@@ -120,21 +136,23 @@ export function GamerPassportView({
 
   if (!displayedGamer) return null;
 
+  const displayedRegionName =
+    displayedGamer.region_name || getRegionMeta(displayedGamer.city_code, regions).name;
+
   return (
     <section aria-labelledby="passport-heading">
       <div className="page-header-row">
         <div>
           <h1 id="passport-heading">Gamer Passport — Danh Thiếp Đa Game (PC &amp; Mobile)</h1>
           <p className="page-lead">
-            Gom toàn bộ Riot ID, Steam, UID HoYoverse và tài khoản Liên Quân / Free Fire / PUBG Mobile vào một hồ sơ duy nhất để lập team và tích lũy trọng số duyệt{' '}
-            <strong>Tích Xanh</strong> quán nét.
+            Gom toàn bộ Riot ID, Steam, UID HoYoverse và tài khoản Mobile vào một thẻ định danh duy nhất.
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-secondary btn-sm"
             onClick={() =>
               handleCopyText(
                 'link Gamer Passport',
@@ -143,13 +161,13 @@ export function GamerPassportView({
             }
           >
             <Share2 size={15} />
-            Chia Sẻ Thẻ Bio (@{displayedGamer.username})
+            Chia Sẻ (@{displayedGamer.username})
           </button>
 
           <button
             type="button"
             id="btn-open-link-account"
-            className="btn btn-primary"
+            className="btn btn-primary btn-sm"
             onClick={() => {
               if (!currentGamer) {
                 onRequireAuth('Đăng nhập để liên kết tài khoản game lên Gamer Passport của bạn!');
@@ -159,39 +177,46 @@ export function GamerPassportView({
               setShowLinkModal(true);
             }}
           >
-            <Link2 size={16} />
-            Liên Kết Tài Khoản Game Mới
+            <Link2 size={15} />
+            Liên Kết Game Mới
           </button>
         </div>
       </div>
 
-      {/* Quick Community Gamer Directory Switcher */}
+      {/* Scalable @username search + horizontal quick picks */}
       <div
         className="surface-card"
         style={{
-          padding: '0.7rem 1rem',
-          marginBottom: '1.1rem',
+          padding: '0.7rem 0.9rem',
+          marginBottom: '1rem',
           display: 'flex',
           alignItems: 'center',
           gap: '0.6rem',
           flexWrap: 'wrap',
         }}
       >
-        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-          Xem hồ sơ thành viên cộng đồng:
-        </span>
-        {gamers.map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            className={`btn btn-sm ${
-              displayedGamer.id === g.id ? 'btn-secondary' : 'btn-ghost'
-            }`}
-            onClick={() => setInspectedGamerId(g.id)}
-          >
-            @{g.username} ({g.linked_accounts.length} game)
-          </button>
-        ))}
+        <div className="search-input-wrap" style={{ maxWidth: 260, minWidth: 180 }}>
+          <Search size={14} />
+          <input
+            type="text"
+            className="input-control"
+            placeholder="Tìm @username hoặc khu vực..."
+            value={gamerSearch}
+            onChange={(e) => setGamerSearch(e.target.value)}
+          />
+        </div>
+        <div className="chip-scroll-row" style={{ flex: 1 }}>
+          {filteredDirectory.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              className={`filter-chip ${displayedGamer.id === g.id ? 'active' : ''}`}
+              onClick={() => setInspectedGamerId(g.id)}
+            >
+              @{g.username} ({g.linked_accounts.length})
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="passport-layout">
@@ -220,7 +245,7 @@ export function GamerPassportView({
           <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <div>
               <MapPin size={13} style={{ display: 'inline', marginRight: 5 }} />
-              Khu vực: <strong>{displayedGamer.district_name}, {CITY_META[displayedGamer.city_code].name}</strong>
+              Khu vực: <strong>{displayedGamer.district_name}, {displayedRegionName}</strong>
             </div>
             {displayedGamer.home_lat && displayedGamer.home_lng && (
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>

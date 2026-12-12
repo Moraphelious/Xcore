@@ -14,15 +14,17 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CITY_META,
   buildGoogleMapsDirectionsUrl,
   formatDistanceMeters,
   formatVnd,
+  getRegionMeta,
   xcoreApi,
 } from '../api/client';
 import type {
+  AdminRegion,
   CityCode,
   CyberVenue,
+  CyberVenuePin,
   GameCatalogItem,
   GamerProfile,
   LfgChatMessage,
@@ -37,7 +39,8 @@ import {
 interface LfgArenaViewProps {
   parties: LfgParty[];
   games: GameCatalogItem[];
-  venues: CyberVenue[];
+  venues: CyberVenuePin[];
+  regions?: AdminRegion[];
   selectedCity: CityCode;
   currentGamer: GamerProfile | null;
   userCoords: { lat: number; lng: number } | null;
@@ -47,6 +50,7 @@ interface LfgArenaViewProps {
   updatingGps: boolean;
   preselectedVenue: CyberVenue | null;
   onClearPreselectedVenue: () => void;
+  externalOpenCreateTick?: number;
   onJumpToVenueOnMap: (venueId: string) => void;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onRefreshData: () => Promise<void>;
@@ -57,6 +61,7 @@ export function LfgArenaView({
   parties,
   games,
   venues,
+  regions = [],
   selectedCity,
   currentGamer,
   userCoords,
@@ -66,6 +71,7 @@ export function LfgArenaView({
   updatingGps,
   preselectedVenue,
   onClearPreselectedVenue,
+  externalOpenCreateTick = 0,
   onJumpToVenueOnMap,
   onRequireAuth,
   onRefreshData,
@@ -93,6 +99,13 @@ export function LfgArenaView({
   const [micRequired, setMicRequired] = useState(true);
   const [note, setNote] = useState('');
   const [submittingParty, setSubmittingParty] = useState(false);
+
+  useEffect(() => {
+    if (externalOpenCreateTick > 0) {
+      if (!venueId && venues[0]) setVenueId(venues[0].id);
+      setShowCreateModal(true);
+    }
+  }, [externalOpenCreateTick]);
 
   // Open Create Modal automatically if user clicked "Tạo Phòng Hẹn Lập Team Tại Quán Này" from CyberMap
   useEffect(() => {
@@ -259,90 +272,95 @@ export function LfgArenaView({
         </button>
       </div>
 
-      {/* Filters + GPS Nearest Controls */}
-      <div className="surface-card filter-toolbar">
-        <div className="city-pill-group" role="group" aria-label="Lọc nền tảng PC hoặc Mobile">
-          <button
-            type="button"
-            className={`city-btn ${platformFilter === 'ALL' ? 'active' : ''}`}
-            onClick={() => setPlatformFilter('ALL')}
+      {/* Filters + Horizontal Game Pills + GPS Nearest Controls */}
+      <div className="surface-card filter-toolbar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.6rem' }}>
+        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="city-pill-group" role="group" aria-label="Lọc nền tảng PC hoặc Mobile">
+            <button
+              type="button"
+              className={`city-btn ${platformFilter === 'ALL' ? 'active' : ''}`}
+              onClick={() => setPlatformFilter('ALL')}
+            >
+              PC + Mobile
+            </button>
+            <button
+              type="button"
+              className={`city-btn ${platformFilter === 'PC' ? 'active' : ''}`}
+              onClick={() => setPlatformFilter('PC')}
+            >
+              PC
+            </button>
+            <button
+              type="button"
+              className={`city-btn ${platformFilter === 'MOBILE' ? 'active' : ''}`}
+              onClick={() => setPlatformFilter('MOBILE')}
+            >
+              Mobile
+            </button>
+          </div>
+
+          <select
+            id="lfg-filter-mode"
+            className="select-control"
+            value={modeFilter}
+            onChange={(e) =>
+              setModeFilter(e.target.value as 'ALL' | 'OFFLINE_LAN' | 'ONLINE')
+            }
+            aria-label="Lọc hình thức hẹn Online hoặc Offline"
           >
-            Tất cả (PC + Mobile)
-          </button>
-          <button
-            type="button"
-            className={`city-btn ${platformFilter === 'PC' ? 'active' : ''}`}
-            onClick={() => setPlatformFilter('PC')}
-          >
-            Game PC
-          </button>
-          <button
-            type="button"
-            className={`city-btn ${platformFilter === 'MOBILE' ? 'active' : ''}`}
-            onClick={() => setPlatformFilter('MOBILE')}
-          >
-            Game Mobile
-          </button>
+            <option value="ALL">Online &amp; Offline Quán Nét</option>
+            <option value="OFFLINE_LAN">Offline tại Quán Nét</option>
+            <option value="ONLINE">Online Từ Xa</option>
+          </select>
+
+          <div className="gps-lfg-controls" style={{ marginLeft: 'auto' }}>
+            <button
+              type="button"
+              id="btn-lfg-sort-nearest"
+              className={`btn btn-sm ${sortNearest ? 'btn-verify' : 'btn-secondary'}`}
+              onClick={() => onToggleSortNearest(!sortNearest)}
+            >
+              <MapPin size={14} />
+              {sortNearest ? 'Đang xếp gần tôi' : 'Gần tôi nhất (GPS)'}
+            </button>
+
+            <button
+              type="button"
+              id="btn-lfg-update-gps"
+              className="btn btn-secondary btn-sm"
+              disabled={updatingGps}
+              onClick={onUpdateGpsLocation}
+            >
+              <LocateFixed size={14} />
+              {updatingGps ? 'Đang định vị...' : 'Cập nhật GPS'}
+            </button>
+
+            {userCoords && (
+              <span className="meta-chip mono hide-mobile" style={{ fontSize: '0.73rem' }}>
+                {userCoords.lat.toFixed(3)}, {userCoords.lng.toFixed(3)}
+              </span>
+            )}
+          </div>
         </div>
 
-        <select
-          id="lfg-filter-game"
-          className="select-control"
-          value={gameFilter}
-          onChange={(e) => setGameFilter(e.target.value)}
-          aria-label="Chọn tựa game"
-        >
-          <option value="ALL">Mọi tựa game ({games.length})</option>
+        <div className="chip-scroll-row" role="group" aria-label="Lọc nhanh theo tựa game">
+          <button
+            type="button"
+            className={`filter-chip ${gameFilter === 'ALL' ? 'active' : ''}`}
+            onClick={() => setGameFilter('ALL')}
+          >
+            Tất cả game ({games.length})
+          </button>
           {games.map((g) => (
-            <option key={g.slug} value={g.slug}>
-              [{g.platform}] {g.name}
-            </option>
+            <button
+              key={g.slug}
+              type="button"
+              className={`filter-chip ${gameFilter === g.slug ? 'active' : ''}`}
+              onClick={() => setGameFilter(g.slug)}
+            >
+              {g.short_name}
+            </button>
           ))}
-        </select>
-
-        <select
-          id="lfg-filter-mode"
-          className="select-control"
-          value={modeFilter}
-          onChange={(e) =>
-            setModeFilter(e.target.value as 'ALL' | 'OFFLINE_LAN' | 'ONLINE')
-          }
-          aria-label="Lọc hình thức hẹn Online hoặc Offline"
-        >
-          <option value="ALL">Online &amp; Offline Quán Nét</option>
-          <option value="OFFLINE_LAN">Chỉ kèo Offline tại Quán Nét / Cyber</option>
-          <option value="ONLINE">Chỉ kèo Online từ xa</option>
-        </select>
-
-        <div className="gps-lfg-controls">
-          <button
-            type="button"
-            id="btn-lfg-sort-nearest"
-            className={`btn btn-sm ${sortNearest ? 'btn-verify' : 'btn-secondary'}`}
-            onClick={() => onToggleSortNearest(!sortNearest)}
-            title="Sắp xếp các kèo gần tọa độ GPS của bạn lên đầu"
-          >
-            <MapPin size={14} />
-            {sortNearest ? 'Đang xếp gần tôi nhất' : 'Kèo gần tôi nhất (GPS)'}
-          </button>
-
-          <button
-            type="button"
-            id="btn-lfg-update-gps"
-            className="btn btn-secondary btn-sm"
-            disabled={updatingGps}
-            onClick={onUpdateGpsLocation}
-            title="Cập nhật vị trí GPS thực tế để tìm kèo gần bạn"
-          >
-            <LocateFixed size={14} />
-            {updatingGps ? 'Đang lấy GPS...' : 'Cập nhật GPS'}
-          </button>
-
-          {userCoords && (
-            <span className="meta-chip mono" style={{ fontSize: '0.73rem' }}>
-              GPS: {userCoords.lat.toFixed(3)}, {userCoords.lng.toFixed(3)}
-            </span>
-          )}
         </div>
       </div>
 
@@ -377,15 +395,23 @@ export function LfgArenaView({
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                     {party.distance_meters !== null &&
                       party.distance_meters !== undefined && (
                         <span className="distance-pill mono">
                           Cách bạn {formatDistanceMeters(party.distance_meters)}
                         </span>
                       )}
-                    <span className="mono meta-chip">
-                      Slot {party.members.length}/{party.max_slots}
+                    <span className="slot-dots-pill" title={`${party.members.length}/${party.max_slots} thành viên`}>
+                      {Array.from({ length: party.max_slots }).map((_, idx) => (
+                        <span
+                          key={idx}
+                          className={`slot-dot ${idx < party.members.length ? 'filled' : ''}`}
+                        />
+                      ))}
+                      <span className="mono" style={{ fontSize: '0.73rem', marginLeft: 4 }}>
+                        {party.members.length}/{party.max_slots}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -420,7 +446,7 @@ export function LfgArenaView({
                         )}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        {party.venue_district} ({CITY_META[party.city_code].name}) · từ{' '}
+                        {party.venue_district} ({getRegionMeta(party.city_code, regions).shortName}) · từ{' '}
                         {party.venue_min_price_vnd
                           ? `${formatVnd(party.venue_min_price_vnd)}/h`
                           : ''}

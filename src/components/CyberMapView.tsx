@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Compass,
+  Cpu,
   ExternalLink,
   Flag,
   LocateFixed,
@@ -9,45 +10,55 @@ import {
   Navigation,
   Plus,
   Search,
+  SlidersHorizontal,
   Smartphone,
   Users,
   X,
 } from 'lucide-react';
 import {
   ALLEY_LABELS,
-  CITY_META,
   SCALE_LABELS,
   buildGoogleMapsDirectionsUrl,
   formatDistanceMeters,
   formatVnd,
+  getRegionMeta,
   xcoreApi,
 } from '../api/client';
 import cyberArenaImg from '../assets/cyber-arena.jpg?inline';
 import miniCyberImg from '../assets/mini-cyber.jpg?inline';
 import netCoImg from '../assets/net-co.jpg?inline';
-import { SvgVietnamCartography } from './SvgVietnamCartography';
+import { MapLibreCyberMap } from './MapLibreCyberMap';
 import type {
+  AdminRegion,
   CityCode,
   CyberVenue,
+  CyberVenuePin,
   GameCatalogItem,
   GamerProfile,
   VerificationRules,
 } from '../types/xcore';
 import { VenueVerificationBadge } from './VerifiedBadge';
 
-function resolveVenueImage(venue: CyberVenue): string {
-  if (venue.venue_scale === 'esports_arena') return cyberArenaImg;
-  if (venue.venue_scale === 'mini_cyber') return miniCyberImg;
+function resolveVenueImage(scale: string): string {
+  if (scale === 'esports_arena') return cyberArenaImg;
+  if (scale === 'mini_cyber') return miniCyberImg;
   return netCoImg;
 }
 
 interface CyberMapViewProps {
-  venues: CyberVenue[];
+  pins: CyberVenuePin[];
   rules: VerificationRules;
   selectedCity: CityCode;
   onSelectCity: (city: CityCode) => void;
+  regions: AdminRegion[];
+  userCoords: { lat: number; lng: number } | null;
+  onUpdateGpsLocation: () => Promise<void>;
+  updatingGps: boolean;
   currentGamer: GamerProfile | null;
   games: GameCatalogItem[];
+  externalOpenAddTick?: number;
+  externalSelectedVenueId?: string | null;
+  onClearExternalSelectedVenue?: () => void;
   onRefreshData: () => Promise<void>;
   onCreateLfgAtVenue: (venue: CyberVenue) => void;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
@@ -55,33 +66,46 @@ interface CyberMapViewProps {
 }
 
 type GpsTestMode = 'sim_near' | 'browser_gps' | 'sim_far';
+type DetailTab = 'overview' | 'specs' | 'verify';
 
 export function CyberMapView({
-  venues,
+  pins,
   rules,
   selectedCity,
   onSelectCity,
+  regions,
+  userCoords,
+  onUpdateGpsLocation,
+  updatingGps,
   currentGamer,
   games,
+  externalOpenAddTick = 0,
+  externalSelectedVenueId = null,
+  onClearExternalSelectedVenue,
   onRefreshData,
   onCreateLfgAtVenue,
   onRequireAuth,
   onNotify,
 }: CyberMapViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [scaleFilter, setScaleFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [alleyFilter, setAlleyFilter] = useState('ALL');
-  const [maxPriceFilter, setMaxPriceFilter] = useState<number>(0);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [cheapOnly, setCheapOnly] = useState(false);
+  const [is24hOnly, setIs24hOnly] = useState(false);
   const [mobileLoungeOnly, setMobileLoungeOnly] = useState(false);
 
-  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(
-    venues[0]?.id ?? null
-  );
+  const [moreFilterOpen, setMoreFilterOpen] = useState(false);
+  const [scaleFilter, setScaleFilter] = useState('ALL');
+  const [alleyFilter, setAlleyFilter] = useState('ALL');
+
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>('overview');
+  const [venueDetailsCache, setVenueDetailsCache] = useState<Record<string, CyberVenue>>({});
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
   const [showAddModal, setShowAddModal] = useState(false);
 
-  // GPS Verification form state
-  const [gpsMode, setGpsMode] = useState<GpsTestMode>('sim_near');
+  // GPS Verification state
+  const [gpsMode, setGpsMode] = useState<GpsTestMode>('browser_gps');
   const [verifyComment, setVerifyComment] = useState('');
   const [hasPhotoProof, setHasPhotoProof] = useState(true);
   const [submittingVerify, setSubmittingVerify] = useState(false);
@@ -89,7 +113,7 @@ export function CyberMapView({
   // Add New Venue modal state
   const [newName, setNewName] = useState('');
   const [newScale, setNewScale] = useState<'esports_arena' | 'mini_cyber' | 'net_co'>('net_co');
-  const [newCity, setNewCity] = useState<'HN' | 'HCM' | 'DN'>('HN');
+  const [newCity, setNewCity] = useState<string>('HN');
   const [newDistrict, setNewDistrict] = useState('Cầu Giấy');
   const [newAddress, setNewAddress] = useState('');
   const [newAlleyType, setNewAlleyType] = useState('ngo_xe_may');
@@ -104,78 +128,152 @@ export function CyberMapView({
   const [newLng, setNewLng] = useState(105.7952);
   const [submittingNewVenue, setSubmittingNewVenue] = useState(false);
 
-  const filteredVenues = useMemo(() => {
-    return venues.filter((v) => {
+  useEffect(() => {
+    if (externalOpenAddTick > 0) {
+      handleOpenAddModal();
+    }
+  }, [externalOpenAddTick]);
+
+  useEffect(() => {
+    if (externalSelectedVenueId) {
+      setSelectedPinId(externalSelectedVenueId);
+      setDetailTab('overview');
+      onClearExternalSelectedVenue?.();
+    }
+  }, [externalSelectedVenueId, onClearExternalSelectedVenue]);
+
+  // Lazy load full venue detail whenever a pin is selected
+  useEffect(() => {
+    if (!selectedPinId) return;
+    let cancelled = false;
+    setLoadingDetail(true);
+    xcoreApi
+      .getVenueDetail(selectedPinId, userCoords)
+      .then((res) => {
+        if (!cancelled) {
+          setVenueDetailsCache((prev) => ({
+            ...prev,
+            [res.venue.id]: res.venue,
+          }));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoadingDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPinId, userCoords?.lat, userCoords?.lng]);
+
+  const activeRegion = useMemo(
+    () => regions.find((r) => r.code === selectedCity) || null,
+    [regions, selectedCity]
+  );
+
+  const filteredPins = useMemo(() => {
+    const list = pins.filter((v) => {
       if (selectedCity !== 'ALL' && v.city_code !== selectedCity) return false;
       if (scaleFilter !== 'ALL' && v.venue_scale !== scaleFilter) return false;
       if (
-        statusFilter === 'VERIFIED_ONLY' &&
+        verifiedOnly &&
         v.verification_status !== 'community_verified' &&
         v.verification_status !== 'official_partner'
-      ) {
-        return false;
-      }
-      if (
-        statusFilter === 'PENDING_ONLY' &&
-        v.verification_status !== 'pending_review'
       ) {
         return false;
       }
       if (alleyFilter !== 'ALL' && v.alley_access_type !== alleyFilter) {
         return false;
       }
-      if (maxPriceFilter > 0 && v.min_price_vnd > maxPriceFilter) return false;
+      if (cheapOnly && v.min_price_vnd > 12000) return false;
+      if (is24hOnly && !v.is_24h) return false;
       if (mobileLoungeOnly && !v.has_mobile_wifi_lounge) return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const hay =
-          `${v.name} ${v.district_name} ${v.street_address} ${v.alley_landmark_note}`.toLowerCase();
+          `${v.name} ${v.district_name} ${v.area_alias || ''} ${v.street_address}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+
+    if (userCoords) {
+      return [...list].sort((a, b) => {
+        const da = a.user_distance_meters ?? Number.MAX_SAFE_INTEGER;
+        const db = b.user_distance_meters ?? Number.MAX_SAFE_INTEGER;
+        return da - db;
+      });
+    }
+    return list;
   }, [
-    venues,
+    pins,
     selectedCity,
     scaleFilter,
-    statusFilter,
+    verifiedOnly,
     alleyFilter,
-    maxPriceFilter,
+    cheapOnly,
+    is24hOnly,
     mobileLoungeOnly,
     searchQuery,
+    userCoords,
   ]);
 
-  const selectedVenue = useMemo(
-    () => venues.find((v) => v.id === selectedVenueId) || null,
-    [venues, selectedVenueId]
+  const selectedPin = useMemo(
+    () => pins.find((v) => v.id === selectedPinId) || null,
+    [pins, selectedPinId]
   );
 
-  const handleSelectVenueFromList = (venue: CyberVenue) => {
-    setSelectedVenueId(venue.id);
+  const selectedVenueDetail = useMemo<CyberVenue | null>(() => {
+    if (!selectedPin) return null;
+    if (venueDetailsCache[selectedPin.id]) {
+      return {
+        ...venueDetailsCache[selectedPin.id],
+        user_distance_meters:
+          selectedPin.user_distance_meters ?? venueDetailsCache[selectedPin.id].user_distance_meters,
+      };
+    }
+    return {
+      ...selectedPin,
+      ward_name: '',
+      alley_landmark_note: '',
+      parking_note: 'Đang tải hướng dẫn gửi xe...',
+      billing_software: 'Gcafe',
+      amenities: [],
+      supported_games: [],
+      cover_image_url: resolveVenueImage(selectedPin.venue_scale),
+      flag_count: 0,
+      submitter_username: null,
+      submitter_display_name: null,
+      open_lfg_count: 0,
+      zones: [],
+      verifications: [],
+    };
+  }, [selectedPin, venueDetailsCache]);
+
+  const handleSelectPin = (pin: CyberVenuePin) => {
+    setSelectedPinId(pin.id);
+    setDetailTab('overview');
   };
 
   const resolveUserCoordinates = async (
-    targetVenue: CyberVenue
+    targetVenue: CyberVenuePin
   ): Promise<{ lat: number | null; lng: number | null }> => {
     if (gpsMode === 'sim_near') {
-      // ~32m offset from venue coordinates for realistic field check-in simulation
       return {
         lat: targetVenue.lat + 0.00024,
         lng: targetVenue.lng + 0.00018,
       };
     }
     if (gpsMode === 'sim_far') {
-      // ~1.35km away from venue to demonstrate PostGIS >200m rejection
       return {
         lat: targetVenue.lat + 0.0115,
         lng: targetVenue.lng + 0.0045,
       };
     }
-    // Real browser Web Geolocation API
     return new Promise((resolve) => {
       if (!navigator.geolocation) {
-        resolve({ lat: null, lng: null });
+        resolve(userCoords || { lat: null, lng: null });
         return;
       }
       navigator.geolocation.getCurrentPosition(
@@ -184,7 +282,7 @@ export function CyberMapView({
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
           }),
-        () => resolve({ lat: null, lng: null }),
+        () => resolve(userCoords || { lat: null, lng: null }),
         { enableHighAccuracy: true, timeout: 6000 }
       );
     });
@@ -194,46 +292,56 @@ export function CyberMapView({
     voteType: 'approve' | 'flag_closed',
     requireStrictGps: boolean
   ) => {
-    if (!selectedVenue) return;
+    if (!selectedVenueDetail) return;
     if (!currentGamer) {
-      onRequireAuth('Vui lòng đăng nhập hoặc đăng ký tài khoản để Check-in GPS xác thực quán nét!');
+      onRequireAuth('Vui lòng đăng nhập để Check-in GPS xác thực quán nét!');
       return;
     }
     setSubmittingVerify(true);
     try {
-      const coords = await resolveUserCoordinates(selectedVenue);
-      const res = await xcoreApi.verifyVenue(selectedVenue.id, {
+      const coords = await resolveUserCoordinates(selectedVenueDetail);
+      const res = await xcoreApi.verifyVenue(selectedVenueDetail.id, {
         userId: currentGamer.id,
         voteType,
         userLat: coords.lat,
         userLng: coords.lng,
         requireStrictGps,
         hasPhotoProof,
-        priceConfirmedVnd: selectedVenue.min_price_vnd,
+        priceConfirmedVnd: selectedVenueDetail.min_price_vnd,
         comment:
           verifyComment.trim() ||
           (requireStrictGps
-            ? `Đã check-in GPS thực tế tại ${selectedVenue.name}, cấu hình & giá chuẩn!`
-            : `Xác nhận thông tin quán chính xác.`),
+            ? `Đã check-in GPS thực tế tại ${selectedVenueDetail.name}, giá & cấu hình chuẩn!`
+            : 'Xác nhận thông tin quán chính xác.'),
       });
 
       setVerifyComment('');
+      // Re-fetch both pins and full detail
       await onRefreshData();
+      const refreshedDetail = await xcoreApi
+        .getVenueDetail(selectedVenueDetail.id, userCoords)
+        .catch(() => null);
+      if (refreshedDetail) {
+        setVenueDetailsCache((prev) => ({
+          ...prev,
+          [refreshedDetail.venue.id]: refreshedDetail.venue,
+        }));
+      }
 
       if (res.outcome.justUnlockedBlueTick) {
         onNotify(
-          `Chúc mừng! "${selectedVenue.name}" vừa đạt đủ ${res.outcome.gpsCheckinCount}/${rules.MIN_GPS_CHECKINS} lượt GPS Check-in thực tế và chính thức được cấp TÍCH XANH CỘNG ĐỒNG!`,
+          `"${selectedVenueDetail.name}" đã đạt ${res.outcome.gpsCheckinCount}/${rules.MIN_GPS_CHECKINS} GPS Check-in thực tế và chính thức mở khóa TÍCH XANH!`,
           'blue-tick'
         );
       } else if (voteType === 'flag_closed') {
-        onNotify('Đã ghi nhận báo cáo quán đóng cửa / sai thông tin để cộng đồng kiểm chứng.');
+        onNotify('Đã ghi nhận báo cáo quán đóng cửa / sai thông tin.');
       } else {
         const distMsg =
           res.outcome.distanceMeters !== null
-            ? ` (Khoảng cách PostGIS: ${res.outcome.distanceMeters}m)`
+            ? ` (PostGIS: ${res.outcome.distanceMeters}m)`
             : '';
         onNotify(
-          `Đã ghi nhận xác nhận (+${res.outcome.appliedScore} điểm tin cậy)${distMsg}. Hiện đạt ${res.outcome.gpsCheckinCount}/${rules.MIN_GPS_CHECKINS} GPS Check-in.`
+          `Đã check-in (+${res.outcome.appliedScore}đ)${distMsg}. Hiện đạt ${res.outcome.gpsCheckinCount}/${rules.MIN_GPS_CHECKINS} GPS.`
         );
       }
     } catch (err) {
@@ -246,24 +354,26 @@ export function CyberMapView({
     }
   };
 
-  const handleOpenAddModal = () => {
+  function handleOpenAddModal() {
     if (!currentGamer) {
-      onRequireAuth('Đăng nhập tài khoản Xcore để ghim quán nét mới lên CyberMap!');
+      onRequireAuth('Đăng nhập để ghim quán nét / cybergame mới lên bản đồ Xcore!');
       return;
     }
-    const city = selectedCity === 'ALL' ? (currentGamer?.city_code ?? 'HN') : selectedCity;
-    setNewCity(city);
-    const baseCenter = CITY_META[city].center;
-    // Slight jitter so newly created venue doesn't collide with existing pins
-    setNewLng(Number((baseCenter[0] + (Math.random() - 0.5) * 0.025).toFixed(5)));
-    setNewLat(Number((baseCenter[1] + (Math.random() - 0.5) * 0.025).toFixed(5)));
-    setNewDistrict(city === 'HN' ? 'Đống Đa' : city === 'HCM' ? 'Quận 10' : 'Hải Châu');
+    const regionCode =
+      selectedCity !== 'ALL' ? selectedCity : currentGamer.city_code || 'HN';
+    const meta = getRegionMeta(regionCode, regions);
+    setNewCity(regionCode);
+    setNewLat(userCoords?.lat ?? meta.center[1]);
+    setNewLng(userCoords?.lng ?? meta.center[0]);
     setShowAddModal(true);
-  };
+  }
 
   const handleSubmitNewVenue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentGamer) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập để đóng góp quán mới!');
+      return;
+    }
     setSubmittingNewVenue(true);
     try {
       const res = await xcoreApi.createVenue({
@@ -278,16 +388,15 @@ export function CyberMapView({
         lng: newLng,
         totalPcs: newTotalPcs,
         minPriceVnd: newMinPrice,
-        maxPriceVnd: newMinPrice + 6000,
+        maxPriceVnd: Math.max(newMinPrice + 6000, newMinPrice * 2),
         nightComboVnd: newNightCombo,
         hasMobileWifiLounge: newHasMobileWifi,
         submittedByUserId: currentGamer.id,
-        // Submitter checks in with GPS right at creation!
-        submitterGpsLat: newLat + 0.0001,
-        submitterGpsLng: newLng + 0.0001,
-        supportedGames: games.slice(0, 5).map((g) => g.slug),
+        submitterGpsLat: userCoords?.lat ?? newLat,
+        submitterGpsLng: userCoords?.lng ?? newLng,
+        supportedGames: games.slice(0, 6).map((g) => g.slug),
         primaryZone: {
-          zoneName: 'Dàn Chính Chiến Game',
+          zoneName: 'Dàn Tiêu Chuẩn Gaming',
           pricePerHourVnd: newMinPrice,
           gpuSpec: newGpu,
           monitorHz: newHz,
@@ -298,507 +407,552 @@ export function CyberMapView({
       setNewName('');
       setNewAddress('');
       setNewLandmarkNote('');
-      if (selectedCity !== 'ALL' && selectedCity !== newCity) {
-        onSelectCity(newCity);
-      }
+      onSelectCity(newCity);
       await onRefreshData();
-      setSelectedVenueId(res.venueId);
+      setSelectedPinId(res.venueId);
       onNotify(
-        `Đã ghim "${newName}" kèm 1/${rules.MIN_GPS_CHECKINS} lượt GPS Check-in đầu tiên! Cần thêm các game thủ khác xác nhận để lên Tích Xanh.`
+        'Đã ghim quán mới ở trạng thái Chờ Duyệt Cộng Đồng (+1 GPS Check-in)!',
+        'default'
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Lỗi tạo địa điểm mới.', 'error');
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể ghim quán mới.',
+        'error'
+      );
     } finally {
       setSubmittingNewVenue(false);
     }
   };
 
-  const currentVoterRecord = useMemo(() => {
-    if (!selectedVenue || !currentGamer) return null;
-    return (
-      selectedVenue.verifications.find((v) => v.user_id === currentGamer.id) || null
-    );
-  }, [selectedVenue, currentGamer]);
-
   return (
-    <section aria-labelledby="cybermap-heading">
-      <div className="page-header-row">
-        <div>
-          <h1 id="cybermap-heading">
-            Bản Đồ Cybergame &amp; Quán Nét Xác Thực Cộng Đồng
-          </h1>
-          <p className="page-lead">
-            Dữ liệu chi tiết tới từng ngõ/hẻm, cấu hình máy, khu Wi-Fi 6 cho Game Mobile và giá VNĐ/giờ — duyệt{' '}
-            <strong>Tích Xanh</strong> khi đạt tối thiểu{' '}
-            <span className="mono">{rules.MIN_GPS_CHECKINS}</span> lượt GPS Check-in thực tế (≤{' '}
-            <span className="mono">{rules.MAX_GPS_RADIUS_METERS}m</span>).
-          </p>
-        </div>
-
-        <button
-          type="button"
-          id="btn-open-add-venue"
-          className="btn btn-primary"
-          onClick={handleOpenAddModal}
-        >
-          <Plus size={16} />
-          Bổ Sung Quán Nét Mới
-        </button>
-      </div>
-
-      {/* Vietnam-specific Filter Toolbar */}
-      <div className="surface-card filter-toolbar">
-        <div className="search-input-wrap">
-          <Search size={16} />
+    <section className="map-first-root" aria-label="CyberMap Vietnam">
+      {/* Compact Zero-Clutter Filter Toolbar */}
+      <div className="surface-card map-filter-strip">
+        <div className="search-input-wrap" style={{ minWidth: 180 }}>
+          <Search size={15} />
           <input
-            id="venue-search-input"
+            id="cybermap-search-input"
             type="text"
             className="input-control"
-            placeholder="Tìm tên quán, quận, ngõ Tự Do, hẻm D2, Tô Hiến Thành..."
+            placeholder="Tìm tên quán, Cầu Giấy, Bách Khoa, ngõ..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
 
         <select
-          id="filter-venue-status"
+          id="filter-region-select"
+          aria-label="Khu vực tỉnh thành"
           className="select-control"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="Lọc trạng thái Tích Xanh"
+          value={selectedCity}
+          onChange={(e) => onSelectCity(e.target.value)}
         >
-          <option value="ALL">Mọi trạng thái duyệt</option>
-          <option value="VERIFIED_ONLY">Đã có Tích Xanh / Tích Vàng</option>
-          <option value="PENDING_ONLY">Đang chờ GPS duyệt Tích Xanh</option>
+          <option value="ALL">Tất cả 34 Tỉnh/TP</option>
+          {regions.map((r) => (
+            <option key={r.code} value={r.code}>
+              {r.short_name}
+              {r.has_curated_pack ? ' ★' : ''}
+            </option>
+          ))}
         </select>
 
-        <select
-          id="filter-venue-scale"
-          className="select-control"
-          value={scaleFilter}
-          onChange={(e) => setScaleFilter(e.target.value)}
-          aria-label="Lọc quy mô phòng máy"
-        >
-          <option value="ALL">Mọi quy mô quán</option>
-          <option value="esports_arena">Cybergame Lớn / Arena</option>
-          <option value="mini_cyber">Mini Cyber</option>
-          <option value="net_co">Nét Cỏ / Quán Sinh Viên</option>
-        </select>
+        <div className="chip-scroll-row">
+          <button
+            type="button"
+            className={`filter-chip ${verifiedOnly ? 'active' : ''}`}
+            onClick={() => setVerifiedOnly((v) => !v)}
+          >
+            Tích Xanh ✓
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${cheapOnly ? 'active' : ''}`}
+            onClick={() => setCheapOnly((v) => !v)}
+          >
+            ≤ 12k/h
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${is24hOnly ? 'active' : ''}`}
+            onClick={() => setIs24hOnly((v) => !v)}
+          >
+            Mở 24/7
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${mobileLoungeOnly ? 'active' : ''}`}
+            onClick={() => setMobileLoungeOnly((v) => !v)}
+          >
+            <Smartphone size={13} />
+            Wi-Fi Mobile
+          </button>
 
-        <select
-          id="filter-venue-alley"
-          className="select-control"
-          value={alleyFilter}
-          onChange={(e) => setAlleyFilter(e.target.value)}
-          aria-label="Lọc vị trí mặt tiền hoặc ngõ hẻm"
-        >
-          <option value="ALL">Mặt tiền &amp; Ngõ hẻm</option>
-          <option value="mat_tien">Mặt tiền đường lớn</option>
-          <option value="ngo_oto">Ngõ / Hẻm ô tô</option>
-          <option value="ngo_xe_may">Ngõ / Hẻm xe máy</option>
-          <option value="hem_sau">Hẻm / Kiệt sâu giá rẻ</option>
-        </select>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className={`filter-chip ${
+                scaleFilter !== 'ALL' || alleyFilter !== 'ALL' ? 'active' : ''
+              }`}
+              onClick={() => setMoreFilterOpen((v) => !v)}
+            >
+              <SlidersHorizontal size={13} />
+              Lọc thêm
+            </button>
 
-        <select
-          id="filter-venue-price"
-          className="select-control"
-          value={maxPriceFilter}
-          onChange={(e) => setMaxPriceFilter(Number(e.target.value))}
-          aria-label="Lọc mức giá giờ chơi VNĐ"
-        >
-          <option value={0}>Mọi mức giá (VNĐ/h)</option>
-          <option value={9000}>Sinh viên ≤ 9.000đ/h</option>
-          <option value={12000}>Phổ thông ≤ 12.000đ/h</option>
-          <option value={15000}>Tầm trung ≤ 15.000đ/h</option>
-        </select>
+            {moreFilterOpen && (
+              <div className="more-filter-popover surface-card">
+                <div className="form-field">
+                  <label htmlFor="filter-scale-select">Quy mô phòng máy</label>
+                  <select
+                    id="filter-scale-select"
+                    className="select-control"
+                    value={scaleFilter}
+                    onChange={(e) => setScaleFilter(e.target.value)}
+                  >
+                    <option value="ALL">Mọi quy mô</option>
+                    <option value="esports_arena">Cybergame Lớn / Arena</option>
+                    <option value="mini_cyber">Mini Cyber</option>
+                    <option value="net_co">Nét Cỏ / Quán Quen</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label htmlFor="filter-alley-select">Đường vào ngõ / hẻm</label>
+                  <select
+                    id="filter-alley-select"
+                    className="select-control"
+                    value={alleyFilter}
+                    onChange={(e) => setAlleyFilter(e.target.value)}
+                  >
+                    <option value="ALL">Mọi ngõ / mặt tiền</option>
+                    <option value="mat_tien">Mặt tiền đường lớn</option>
+                    <option value="ngo_oto">Ngõ ô tô vào được</option>
+                    <option value="ngo_xe_may">Ngõ / Hẻm xe máy</option>
+                    <option value="hem_sau">Hẻm / Kiệt sâu</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.35rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setScaleFilter('ALL');
+                      setAlleyFilter('ALL');
+                      setMoreFilterOpen(false);
+                    }}
+                  >
+                    Đặt lại
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setMoreFilterOpen(false)}
+                  >
+                    Xong
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
 
         <button
           type="button"
-          id="filter-mobile-lounge-btn"
-          className={`checkbox-chip ${mobileLoungeOnly ? 'checked' : ''}`}
-          onClick={() => setMobileLoungeOnly((v) => !v)}
+          className="btn btn-secondary btn-sm hide-mobile"
+          disabled={updatingGps}
+          onClick={() => void onUpdateGpsLocation()}
         >
-          <Smartphone size={14} />
-          Có Khu Mobile Wi-Fi 6
+          <LocateFixed size={14} />
+          {updatingGps ? 'Đang lấy GPS...' : userCoords ? 'Cập nhật GPS' : 'Tìm quanh tôi'}
+        </button>
+
+        <button
+          type="button"
+          id="btn-open-add-venue"
+          className="btn btn-primary btn-sm"
+          onClick={handleOpenAddModal}
+        >
+          <Plus size={15} />
+          Ghim Quán Mới
         </button>
       </div>
 
-      {/* Split List + MapLibre Stage */}
-      <div className="cybermap-layout">
-        <div className="venue-list-column" role="list" aria-label="Danh sách quán nét">
-          {filteredVenues.length === 0 ? (
-            <div className="surface-card" style={{ padding: '1.5rem', textAlign: 'center' }}>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                Chưa có phòng máy nào khớp bộ lọc này. Bạn biết quán nét ngon ở khu vực này?
-              </p>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ marginTop: '0.75rem' }}
-                onClick={handleOpenAddModal}
-              >
-                <Plus size={14} />
-                Ghim quán đầu tiên lên bản đồ
-              </button>
-            </div>
-          ) : (
-            filteredVenues.map((venue) => {
-              const isPending = venue.verification_status === 'pending_review';
-              const scorePct = Math.min(
-                100,
-                Math.round((venue.trust_score / rules.MIN_TRUST_SCORE) * 100)
-              );
+      {/* Helpful banner when user is in a province without curated data pack yet */}
+      {activeRegion && !activeRegion.has_curated_pack && filteredPins.length === 0 && (
+        <div className="region-notice-banner">
+          <div>
+            <strong>{activeRegion.name}</strong> hiện chưa có dữ liệu phòng máy cộng đồng. Bạn có thể ghim quán đầu tiên tại địa phương hoặc xem gói dữ liệu chi tiết Hà Nội / TP.HCM / Đà Nẵng.
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onSelectCity('HN')}
+            >
+              Xem CyberMap Hà Nội
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleOpenAddModal}
+            >
+              Ghim quán đầu tiên
+            </button>
+          </div>
+        </div>
+      )}
 
-              return (
+      {/* Map-First Split Workspace: Left compact nearest list (desktop), Main OpenFreeMap Dark canvas */}
+      <div className="map-first-grid">
+        {/* Map Canvas FIRST on mobile DOM/visual order */}
+        <div className="surface-card map-stage-wrap">
+          <MapLibreCyberMap
+            venues={filteredPins}
+            selectedVenue={selectedPin}
+            selectedCity={selectedCity}
+            regions={regions}
+            userCoords={userCoords}
+            onSelectVenue={handleSelectPin}
+            onRecenterGps={() => void onUpdateGpsLocation()}
+          />
+        </div>
+
+        {/* Compact Nearest-First Venue Cards Column */}
+        <aside className="venue-sidebar-list" aria-label="Danh sách quán nét gần bạn">
+          <div className="venue-sidebar-head">
+            <span>
+              <strong>{filteredPins.length}</strong> quán{' '}
+              {activeRegion ? `tại ${activeRegion.short_name}` : 'trên toàn quốc'}
+            </span>
+            <span style={{ fontSize: '0.75rem', color: 'hsl(158 72% 62%)' }}>
+              {userCoords ? '• Xếp gần bạn nhất' : '• Bấm chọn xem chi tiết'}
+            </span>
+          </div>
+
+          <div className="venue-cards-scroll">
+            {filteredPins.length === 0 ? (
+              <div className="surface-card" style={{ padding: '1.2rem', textAlign: 'center' }}>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
+                  Không có quán nào khớp bộ lọc hiện tại. Thử tắt bớt bộ lọc hoặc ghim quán mới nhé!
+                </p>
+              </div>
+            ) : (
+              filteredPins.map((venue) => (
                 <article
                   key={venue.id}
                   id={`venue-card-${venue.slug}`}
-                  role="listitem"
-                  className={`surface-card venue-card ${
-                    selectedVenueId === venue.id ? 'selected' : ''
+                  className={`surface-card compact-venue-card ${
+                    selectedPinId === venue.id ? 'selected' : ''
                   }`}
-                  onClick={() => handleSelectVenueFromList(venue)}
+                  onClick={() => handleSelectPin(venue)}
                 >
                   <div className="venue-card-top">
-                    <div className="venue-title-row">
-                      <h3>{venue.name}</h3>
-                      <VenueVerificationBadge status={venue.verification_status} />
-                    </div>
+                    <h3 className="compact-venue-title">{venue.name}</h3>
                     <span className="venue-price-tag">
                       {formatVnd(venue.min_price_vnd)}/h
                     </span>
                   </div>
 
-                  <div className="venue-address-line">
-                    <MapPin size={13} />
-                    <span>
-                      {venue.district_name} ({CITY_META[venue.city_code].name}) ·{' '}
-                      {ALLEY_LABELS[venue.alley_access_type]}
+                  <div className="compact-venue-badges">
+                    <VenueVerificationBadge
+                      status={venue.verification_status}
+                      gpsCount={venue.gps_checkin_count}
+                      minGpsRequired={rules.MIN_GPS_CHECKINS}
+                    />
+                    {venue.user_distance_meters !== null && (
+                      <span className="distance-pill">
+                        {formatDistanceMeters(venue.user_distance_meters)}
+                      </span>
+                    )}
+                    {venue.is_24h && <span className="mini-meta-pill">24/7</span>}
+                    {venue.has_mobile_wifi_lounge && (
+                      <span className="mini-meta-pill mobile">Wi-Fi Mobile</span>
+                    )}
+                  </div>
+
+                  <div className="compact-venue-addr">
+                    <MapPin size={12} style={{ flexShrink: 0 }} />
+                    <span className="truncate-line">
+                      {venue.district_name} · {venue.street_address}
                     </span>
                   </div>
 
-                  {venue.alley_landmark_note && (
-                    <div className="alley-callout">
-                      <Compass size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <span>{venue.alley_landmark_note}</span>
-                    </div>
-                  )}
-
-                  <div className="venue-meta-chips">
-                    <span className="meta-chip">{SCALE_LABELS[venue.venue_scale]}</span>
-                    <span className="meta-chip mono">{venue.total_pcs} máy</span>
-                    {venue.user_distance_meters !== null &&
-                      venue.user_distance_meters !== undefined && (
-                        <span className="distance-pill mono">
-                          Cách bạn {formatDistanceMeters(venue.user_distance_meters)}
-                        </span>
-                      )}
-                    {venue.night_combo_vnd && (
-                      <span className="meta-chip mono">
-                        Combo đêm {formatVnd(venue.night_combo_vnd)}
-                      </span>
-                    )}
-                    {venue.has_mobile_wifi_lounge && (
-                      <span className="meta-chip" style={{ color: 'hsl(38 92% 68%)' }}>
-                        Sofa Mobile Wi-Fi 6
-                      </span>
-                    )}
-                    {venue.open_lfg_count > 0 && (
-                      <span className="meta-chip" style={{ color: 'hsl(158 72% 62%)' }}>
-                        {venue.open_lfg_count} kèo đang hẹn tại đây
-                      </span>
-                    )}
+                  <div className="compact-venue-actions">
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                      {SCALE_LABELS[venue.venue_scale]} · {venue.total_pcs} máy
+                    </span>
                     <a
                       href={buildGoogleMapsDirectionsUrl(venue.lat, venue.lng)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn btn-maps btn-sm"
-                      style={{ marginLeft: 'auto', padding: '0.2rem 0.55rem', fontSize: '0.74rem' }}
+                      className="btn btn-maps btn-xs"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Navigation size={12} />
-                      Google Maps
+                      <Navigation size={11} />
+                      Chỉ đường
                     </a>
                   </div>
-
-                  {isPending && (
-                    <div className="verify-progress-box">
-                      <div className="verify-progress-labels">
-                        <span>
-                          Tiến độ lên <strong>Tích Xanh</strong>
-                        </span>
-                        <span className="mono">
-                          GPS: {venue.gps_checkin_count}/{rules.MIN_GPS_CHECKINS} · Vote:{' '}
-                          {venue.verified_voter_count}/{rules.MIN_VERIFIED_VOTERS}
-                        </span>
-                      </div>
-                      <div className="progress-track">
-                        <div
-                          className="progress-fill"
-                          style={{ width: `${scorePct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
                 </article>
-              );
-            })
-          )}
-        </div>
-
-        {/* Interactive MapLibre Canvas + Floating Detail Drawer */}
-        <div className="map-stage-wrap">
-          <div className="map-legend-bar">
-            <span className="legend-item">
-              <span className="pin-dot gold" /> Tích Vàng Chính Chủ
-            </span>
-            <span className="legend-item">
-              <span className="pin-dot blue" /> Tích Xanh Cộng Đồng (≥{rules.MIN_GPS_CHECKINS} GPS)
-            </span>
-            <span className="legend-item">
-              <span className="pin-dot pending" /> Mới đóng góp (Cần xác nhận)
-            </span>
+              ))
+            )}
           </div>
+        </aside>
 
-          <SvgVietnamCartography
-            venues={filteredVenues}
-            selectedVenue={selectedVenue}
-            selectedCity={selectedCity}
-            onSelectVenue={handleSelectVenueFromList}
-          />
-
-          {selectedVenue && (
-            <aside
-              className="venue-detail-drawer"
-              aria-label={`Chi tiết phòng máy ${selectedVenue.name}`}
-            >
-              <div className="drawer-cover">
-                <img
-                  src={resolveVenueImage(selectedVenue)}
-                  alt={`Không gian ${selectedVenue.name}`}
-                />
-                <button
-                  type="button"
-                  id="btn-close-venue-drawer"
-                  className="drawer-close-btn"
-                  aria-label="Đóng bảng chi tiết"
-                  onClick={() => setSelectedVenueId(null)}
-                >
-                  <X size={16} />
-                </button>
+        {/* Clean 3-Tab Venue Detail Sheet (lazy loaded) */}
+        {selectedVenueDetail && (
+          <aside
+            className="surface-card venue-detail-sheet"
+            aria-label="Chi tiết quán nét"
+          >
+            <div className="sheet-grab-bar" />
+            <div className="sheet-header-bar">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <VenueVerificationBadge
+                    status={selectedVenueDetail.verification_status}
+                    gpsCount={selectedVenueDetail.gps_checkin_count}
+                    minGpsRequired={rules.MIN_GPS_CHECKINS}
+                  />
+                  {selectedVenueDetail.user_distance_meters !== null && (
+                    <span className="distance-pill">
+                      Cách bạn {formatDistanceMeters(selectedVenueDetail.user_distance_meters)}
+                    </span>
+                  )}
+                </div>
+                <h2 style={{ fontSize: '1.05rem', marginTop: '0.3rem' }}>
+                  {selectedVenueDetail.name}
+                </h2>
               </div>
+              <button
+                type="button"
+                id="btn-close-venue-detail"
+                className="btn btn-ghost btn-sm"
+                aria-label="Đóng chi tiết quán"
+                onClick={() => setSelectedPinId(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
 
-              <div className="drawer-body">
-                <div>
-                  <div className="venue-title-row" style={{ marginBottom: '0.35rem' }}>
-                    <h2>{selectedVenue.name}</h2>
-                    <VenueVerificationBadge status={selectedVenue.verification_status} />
-                  </div>
-                  <p style={{ fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                    {selectedVenue.street_address}
-                  </p>
-                  <p
+            {/* 3 Clean Sub-tabs inside Venue Sheet */}
+            <div className="sheet-tab-bar" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'overview'}
+                className={`sheet-tab-btn ${detailTab === 'overview' ? 'active' : ''}`}
+                onClick={() => setDetailTab('overview')}
+              >
+                Tổng quan
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'specs'}
+                className={`sheet-tab-btn ${detailTab === 'specs' ? 'active' : ''}`}
+                onClick={() => setDetailTab('specs')}
+              >
+                Cấu hình &amp; Giá
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === 'verify'}
+                className={`sheet-tab-btn ${detailTab === 'verify' ? 'active' : ''}`}
+                onClick={() => setDetailTab('verify')}
+              >
+                Check-in ({selectedVenueDetail.gps_checkin_count}/{rules.MIN_GPS_CHECKINS})
+              </button>
+            </div>
+
+            <div className="sheet-scroll-body">
+              {detailTab === 'overview' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <img
+                    src={resolveVenueImage(selectedVenueDetail.venue_scale)}
+                    alt={selectedVenueDetail.name}
                     style={{
-                      fontSize: '0.8rem',
-                      color: 'hsl(158 70% 62%)',
-                      marginTop: '0.25rem',
+                      width: '100%',
+                      height: '132px',
+                      objectFit: 'cover',
+                      borderRadius: '10px',
                     }}
-                  >
-                    <strong>Chỉ dẫn ngõ/gửi xe:</strong> {selectedVenue.alley_landmark_note}{' '}
-                    ({selectedVenue.parking_note})
-                  </p>
-                </div>
+                  />
 
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    id="btn-create-lfg-at-venue"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onCreateLfgAtVenue(selectedVenue)}
-                  >
-                    <Users size={14} />
-                    Tạo Phòng Hẹn Lập Team Tại Quán Này
-                  </button>
-                  <a
-                    id="btn-venue-google-maps"
-                    href={buildGoogleMapsDirectionsUrl(selectedVenue.lat, selectedVenue.lng)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-maps btn-sm"
-                  >
-                    <Navigation size={14} />
-                    Chỉ đường Google Maps
-                    <ExternalLink size={12} />
-                  </a>
-                  <span className="meta-chip mono" style={{ alignSelf: 'center' }}>
-                    {selectedVenue.billing_software} ·{' '}
-                    {selectedVenue.is_24h ? 'Mở xuyên đêm 24/7' : 'Đóng cửa 23:30'}
-                  </span>
-                </div>
+                  <div className="info-box-subtle">
+                    <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                      {selectedVenueDetail.street_address}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                      {ALLEY_LABELS[selectedVenueDetail.alley_access_type]} ·{' '}
+                      {selectedVenueDetail.alley_landmark_note || (loadingDetail ? 'Đang tải hướng dẫn tìm ngõ...' : 'Chưa có mô tả chi tiết ngõ.')}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: 'hsl(158 70% 62%)', marginTop: '0.25rem' }}>
+                      Gửi xe: {selectedVenueDetail.parking_note}
+                    </div>
+                  </div>
 
-                {/* Zones & VNĐ/hour Hardware Breakdown */}
-                <div>
-                  <h3 style={{ marginBottom: '0.45rem', fontSize: '0.9rem' }}>
-                    Cấu hình Dàn máy &amp; Khu Mobile (VNĐ/giờ)
-                  </h3>
-                  <div className="zone-list">
-                    {selectedVenue.zones.map((z) => (
-                      <div key={z.id} className="zone-item">
-                        <div className="zone-item-head">
-                          <span>{z.zone_name}</span>
-                          <span className="venue-price-tag">
-                            {formatVnd(z.price_per_hour_vnd)}/giờ
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <a
+                      id="btn-venue-google-maps"
+                      href={buildGoogleMapsDirectionsUrl(
+                        selectedVenueDetail.lat,
+                        selectedVenueDetail.lng
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-maps btn-sm"
+                      style={{ flex: 1 }}
+                    >
+                      <Navigation size={14} />
+                      Google Maps Chỉ Đường
+                      <ExternalLink size={12} />
+                    </a>
+
+                    <button
+                      type="button"
+                      id="btn-venue-create-lfg"
+                      className="btn btn-primary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => onCreateLfgAtVenue(selectedVenueDetail)}
+                    >
+                      <Users size={14} />
+                      Hẹn Lập Team Tại Đây
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {detailTab === 'specs' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <div className="info-box-subtle" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Giá từ — Combo đêm
+                      </div>
+                      <strong className="mono" style={{ color: 'hsl(158 72% 62%)' }}>
+                        {formatVnd(selectedVenueDetail.min_price_vnd)} –{' '}
+                        {formatVnd(selectedVenueDetail.max_price_vnd)}/h
+                      </strong>
+                    </div>
+                    {selectedVenueDetail.night_combo_vnd && (
+                      <span className="mini-meta-pill">
+                        Đêm {formatVnd(selectedVenueDetail.night_combo_vnd)}
+                      </span>
+                    )}
+                  </div>
+
+                  {loadingDetail && selectedVenueDetail.zones.length === 0 ? (
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                      Đang tải danh sách dàn máy...
+                    </p>
+                  ) : selectedVenueDetail.zones.length === 0 ? (
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                      Chưa cập nhật chi tiết từng khu vực máy.
+                    </p>
+                  ) : (
+                    selectedVenueDetail.zones.map((z) => (
+                      <div key={z.id} className="zone-spec-row">
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <strong style={{ fontSize: '0.86rem' }}>{z.zone_name}</strong>
+                          <span className="mono" style={{ color: 'hsl(158 72% 62%)', fontWeight: 700 }}>
+                            {formatVnd(z.price_per_hour_vnd)}/h
                           </span>
                         </div>
-                        <div className="zone-specs">
-                          <div>
-                            {z.cpu_spec} · <strong>{z.gpu_spec}</strong>
-                            {z.ram_gb > 0 ? ` · RAM ${z.ram_gb}GB` : ''}
-                          </div>
-                          <div>
-                            {z.monitor_spec} · {z.gear_spec}
-                          </div>
+                        <div style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                          <Cpu size={12} style={{ display: 'inline', marginRight: 4 }} />
+                          {z.cpu_spec} · {z.gpu_spec} · {z.monitor_hz}Hz
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          {z.gear_spec} ({z.pc_count} máy)
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    ))
+                  )}
+
+                  {selectedVenueDetail.amenities.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                      {selectedVenueDetail.amenities.map((a) => (
+                        <span key={a} className="mini-meta-pill">
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              )}
 
-                {/* Crowd Verification & Mandatory GPS Proof-of-Presence Panel */}
-                <div className="gps-verify-panel">
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <h3 style={{ fontSize: '0.9rem' }}>
-                      Xác Thực Cộng Đồng &amp; GPS Check-in
-                    </h3>
-                    <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      Bán kính ≤ {rules.MAX_GPS_RADIUS_METERS}m
-                    </span>
-                  </div>
-
-                  <div className="gps-requirement-grid">
-                    <div className="req-metric">
-                      <span
-                        className={`req-metric-val ${
-                          selectedVenue.gps_checkin_count >= rules.MIN_GPS_CHECKINS
-                            ? 'met'
-                            : ''
-                        }`}
-                      >
-                        {selectedVenue.gps_checkin_count}/{rules.MIN_GPS_CHECKINS}
+              {detailTab === 'verify' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div className="gps-verify-box">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.35rem' }}>
+                      <strong>Tiến độ Tích Xanh Cộng Đồng</strong>
+                      <span className="mono" style={{ color: 'hsl(199 92% 70%)' }}>
+                        {selectedVenueDetail.gps_checkin_count}/{rules.MIN_GPS_CHECKINS} GPS thực tế
                       </span>
-                      <span className="req-metric-lbl">GPS Tại Quán</span>
                     </div>
-                    <div className="req-metric">
-                      <span
-                        className={`req-metric-val ${
-                          selectedVenue.verified_voter_count >= rules.MIN_VERIFIED_VOTERS
-                            ? 'met'
-                            : ''
-                        }`}
-                      >
-                        {selectedVenue.verified_voter_count}/{rules.MIN_VERIFIED_VOTERS}
-                      </span>
-                      <span className="req-metric-lbl">Game Thủ Duyệt</span>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (selectedVenueDetail.gps_checkin_count /
+                                Math.max(1, rules.MIN_GPS_CHECKINS)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
                     </div>
-                    <div className="req-metric">
-                      <span
-                        className={`req-metric-val ${
-                          selectedVenue.trust_score >= rules.MIN_TRUST_SCORE ? 'met' : ''
-                        }`}
-                      >
-                        {Math.round(selectedVenue.trust_score)}/{rules.MIN_TRUST_SCORE}
-                      </span>
-                      <span className="req-metric-lbl">Điểm Tin Cậy</span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span
-                      style={{
-                        fontSize: '0.74rem',
-                        color: 'var(--text-muted)',
-                        display: 'block',
-                        marginBottom: '0.3rem',
-                      }}
-                    >
-                      Nguồn tín hiệu GPS (kiểm thử thực tế trên PostGIS ST_Distance):
-                    </span>
-                    <div className="gps-mode-selector">
-                      <button
-                        type="button"
-                        id="gps-mode-sim-near"
-                        className={`gps-mode-btn ${gpsMode === 'sim_near' ? 'active' : ''}`}
-                        onClick={() => setGpsMode('sim_near')}
-                      >
-                        Giả lập tại quán (~35m)
-                      </button>
-                      <button
-                        type="button"
-                        id="gps-mode-browser"
-                        className={`gps-mode-btn ${gpsMode === 'browser_gps' ? 'active' : ''}`}
-                        onClick={() => setGpsMode('browser_gps')}
-                      >
-                        GPS Trình duyệt thật
-                      </button>
-                      <button
-                        type="button"
-                        id="gps-mode-sim-far"
-                        className={`gps-mode-btn ${gpsMode === 'sim_far' ? 'active' : ''}`}
-                        onClick={() => setGpsMode('sim_far')}
-                      >
-                        Giả lập ở xa (~1.3km)
-                      </button>
-                    </div>
+                    <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
+                      Bắt buộc tối thiểu <strong>{rules.MIN_GPS_CHECKINS}</strong> game thủ bật GPS có mặt trong bán kính{' '}
+                      <strong>{rules.MAX_GPS_RADIUS_METERS}m</strong> quanh quán để chống spam quán ảo.
+                    </p>
                   </div>
 
                   <input
-                    id="verify-comment-input"
-                    type="text"
                     className="input-control"
-                    placeholder={`Nhận xét thực tế của @${currentGamer?.username || 'ban'} (màn hình, điều hòa, ping Wi-Fi...)`}
+                    placeholder="Nhận xét nhanh tình trạng máy, giá tiền, ping Wi-Fi..."
                     value={verifyComment}
                     onChange={(e) => setVerifyComment(e.target.value)}
                   />
 
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      fontSize: '0.79rem',
-                      color: 'var(--text-secondary)',
-                      cursor: 'pointer',
-                    }}
-                  >
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={hasPhotoProof}
                       onChange={(e) => setHasPhotoProof(e.target.checked)}
                     />
-                    Đính kèm xác thực ảnh chụp dàn máy / biển hiệu (+20 điểm trọng số)
+                    Kèm ảnh chụp không gian phòng máy (+20đ tin cậy)
                   </label>
 
-                  {currentVoterRecord && (
-                    <div
-                      style={{
-                        fontSize: '0.77rem',
-                        color: 'hsl(199 90% 72%)',
-                        background: 'var(--verify-blue-soft)',
-                        padding: '0.4rem 0.6rem',
-                        borderRadius: '6px',
-                      }}
-                    >
-                      Tài khoản <strong>@{currentGamer?.username}</strong> đã xác nhận quán này (
-                      {currentVoterRecord.is_gps_verified ? 'Đã có GPS ≤200m' : 'Chưa có GPS tại chỗ'}
-                      ). Đổi tài khoản góc phải trên để đóng vai game thủ thứ 2/thứ 3 duyệt lên Tích Xanh!
+                  <details className="gps-sim-details">
+                    <summary>Chế độ kiểm thử GPS (Demo / Dev)</summary>
+                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.45rem' }}>
+                      <button
+                        type="button"
+                        className={`city-btn ${gpsMode === 'browser_gps' ? 'active' : ''}`}
+                        onClick={() => setGpsMode('browser_gps')}
+                      >
+                        GPS trình duyệt
+                      </button>
+                      <button
+                        type="button"
+                        className={`city-btn ${gpsMode === 'sim_near' ? 'active' : ''}`}
+                        onClick={() => setGpsMode('sim_near')}
+                      >
+                        Giả lập tại quán (~34m)
+                      </button>
+                      <button
+                        type="button"
+                        className={`city-btn ${gpsMode === 'sim_far' ? 'active' : ''}`}
+                        onClick={() => setGpsMode('sim_far')}
+                      >
+                        Giả lập ở xa (~1.3km)
+                      </button>
                     </div>
-                  )}
+                  </details>
 
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <button
@@ -807,10 +961,10 @@ export function CyberMapView({
                       className="btn btn-verify btn-sm"
                       style={{ flex: 1 }}
                       disabled={submittingVerify}
-                      onClick={() => handleVerifyAction('approve', true)}
+                      onClick={() => void handleVerifyAction('approve', true)}
                     >
                       <LocateFixed size={15} />
-                      GPS Check-in &amp; Duyệt Tích Xanh
+                      Check-in GPS &amp; Duyệt Tích Xanh
                     </button>
 
                     <button
@@ -818,71 +972,40 @@ export function CyberMapView({
                       id="btn-flag-venue"
                       className="btn btn-ghost btn-sm"
                       disabled={submittingVerify}
-                      onClick={() => handleVerifyAction('flag_closed', false)}
-                      title="Báo cáo quán đã đóng cửa hoặc địa chỉ ảo"
+                      onClick={() => void handleVerifyAction('flag_closed', false)}
                     >
                       <Flag size={14} />
                       Báo sai/đóng
                     </button>
                   </div>
-                </div>
 
-                {/* Recent Gamer Verification Logs */}
-                {selectedVenue.verifications.length > 0 && (
-                  <div>
-                    <h3 style={{ fontSize: '0.86rem', marginBottom: '0.45rem' }}>
-                      Lịch sử Game thủ Xác nhận ({selectedVenue.verifications.length})
-                    </h3>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                      {selectedVenue.verifications.slice(0, 4).map((log) => (
-                        <div
-                          key={log.id}
-                          style={{
-                            padding: '0.55rem 0.7rem',
-                            borderRadius: '8px',
-                            background: 'rgba(255,255,255,0.03)',
-                            fontSize: '0.79rem',
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              marginBottom: '0.2rem',
-                            }}
-                          >
-                            <strong>
-                              @{log.username}{' '}
-                              <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>
-                                ({log.scout_title})
-                              </span>
-                            </strong>
-                            {log.is_gps_verified ? (
-                              <span
-                                className="mono"
-                                style={{ color: 'hsl(158 72% 60%)', fontSize: '0.73rem' }}
-                              >
-                                <Navigation size={11} style={{ display: 'inline' }} /> GPS{' '}
-                                {log.distance_meters}m
-                              </span>
-                            ) : (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '0.73rem' }}>
-                                Xác nhận từ xa
-                              </span>
-                            )}
+                  {selectedVenueDetail.verifications.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <strong style={{ fontSize: '0.82rem' }}>
+                        Lịch sử xác thực gần đây ({selectedVenueDetail.verifications.length})
+                      </strong>
+                      {selectedVenueDetail.verifications.slice(0, 4).map((log) => (
+                        <div key={log.id} className="info-box-subtle" style={{ fontSize: '0.78rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <strong>@{log.username}</strong>
+                            <span style={{ color: log.is_gps_verified ? 'hsl(158 72% 62%)' : 'var(--text-muted)' }}>
+                              {log.is_gps_verified ? `GPS ${log.distance_meters}m ✓` : 'Từ xa'}
+                            </span>
                           </div>
                           {log.comment && (
-                            <p style={{ color: 'var(--text-secondary)' }}>{log.comment}</p>
+                            <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
+                              {log.comment}
+                            </div>
                           )}
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
-              </div>
-            </aside>
-          )}
-        </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* Modal: Crowdsource Add New Quán Nét / Cybergame */}
@@ -890,7 +1013,7 @@ export function CyberMapView({
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <form className="modal-card" onSubmit={handleSubmitNewVenue}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2>Đóng Góp Quán Nét / Cybergame Lên Bản Đồ</h2>
+              <h2>Ghim Quán Nét / Cybergame Mới</h2>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -899,11 +1022,6 @@ export function CyberMapView({
                 <X size={16} />
               </button>
             </div>
-
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-              Quán mới sẽ hiển thị ở trạng thái <strong>Chờ Duyệt Cộng Đồng</strong> kèm 1 lượt GPS Check-in đầu tiên của bạn. Khi có thêm game thủ khác ghé xác nhận GPS, quán sẽ tự động nhận{' '}
-              <strong>Tích Xanh</strong>!
-            </p>
 
             <div className="form-grid-2">
               <div className="form-field">
@@ -919,7 +1037,7 @@ export function CyberMapView({
               </div>
 
               <div className="form-field">
-                <label htmlFor="new-venue-scale">Phân loại quy mô</label>
+                <label htmlFor="new-venue-scale">Quy mô</label>
                 <select
                   id="new-venue-scale"
                   className="select-control"
@@ -928,8 +1046,8 @@ export function CyberMapView({
                     setNewScale(e.target.value as 'esports_arena' | 'mini_cyber' | 'net_co')
                   }
                 >
-                  <option value="net_co">Nét Cỏ / Quán Quen Sinh Viên</option>
-                  <option value="mini_cyber">Mini Cyber (40 - 100 máy)</option>
+                  <option value="net_co">Nét Cỏ / Quán Quen</option>
+                  <option value="mini_cyber">Mini Cyber (40–100 máy)</option>
                   <option value="esports_arena">Cybergame Lớn / Arena</option>
                 </select>
               </div>
@@ -937,31 +1055,33 @@ export function CyberMapView({
 
             <div className="form-grid-2">
               <div className="form-field">
-                <label htmlFor="new-venue-city">Thành phố</label>
+                <label htmlFor="new-venue-city">Tỉnh / Thành phố (34 ĐVHC)</label>
                 <select
                   id="new-venue-city"
                   className="select-control"
                   value={newCity}
                   onChange={(e) => {
-                    const c = e.target.value as 'HN' | 'HCM' | 'DN';
+                    const c = e.target.value;
                     setNewCity(c);
-                    setNewLng(CITY_META[c].center[0]);
-                    setNewLat(CITY_META[c].center[1]);
+                    const m = getRegionMeta(c, regions);
+                    setNewLng(m.center[0]);
+                    setNewLat(m.center[1]);
                   }}
                 >
-                  <option value="HN">Hà Nội</option>
-                  <option value="HCM">TP. Hồ Chí Minh</option>
-                  <option value="DN">Đà Nẵng</option>
+                  {regions.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div className="form-field">
-                <label htmlFor="new-venue-district">Quận / Khu vực *</label>
+                <label htmlFor="new-venue-district">Phường / Quận / Khu vực *</label>
                 <input
                   id="new-venue-district"
                   required
                   className="input-control"
-                  placeholder="VD: Cầu Giấy / Quận 10 / Liên Chiểu"
                   value={newDistrict}
                   onChange={(e) => setNewDistrict(e.target.value)}
                 />
@@ -980,9 +1100,8 @@ export function CyberMapView({
                   onChange={(e) => setNewAddress(e.target.value)}
                 />
               </div>
-
               <div className="form-field">
-                <label htmlFor="new-venue-alley">Đặc điểm đường vào</label>
+                <label htmlFor="new-venue-alley">Đường vào ngõ / hẻm</label>
                 <select
                   id="new-venue-alley"
                   className="select-control"
@@ -990,21 +1109,19 @@ export function CyberMapView({
                   onChange={(e) => setNewAlleyType(e.target.value)}
                 >
                   <option value="mat_tien">Mặt tiền đường lớn</option>
-                  <option value="ngo_oto">Ngõ / Hẻm ô tô vào được</option>
+                  <option value="ngo_oto">Ngõ ô tô vào được</option>
                   <option value="ngo_xe_may">Ngõ / Hẻm xe máy</option>
-                  <option value="hem_sau">Hẻm / Kiệt sâu khu sinh viên</option>
+                  <option value="hem_sau">Hẻm / Kiệt sâu</option>
                 </select>
               </div>
             </div>
 
             <div className="form-field">
-              <label htmlFor="new-venue-landmark">
-                Chỉ dẫn tìm ngõ &amp; chỗ để xe (cực hữu ích cho anh em lần đầu tới)
-              </label>
+              <label htmlFor="new-venue-landmark">Chỉ dẫn tìm ngõ &amp; gửi xe</label>
               <input
                 id="new-venue-landmark"
                 className="input-control"
-                placeholder="VD: Đối diện cổng chợ Nhà Xanh rẽ vào 50m cạnh quán trà chanh, gửi xe miễn phí tầng 1"
+                placeholder="VD: Cạnh chợ Nhà Xanh rẽ vào 50m, gửi xe tầng 1..."
                 value={newLandmarkNote}
                 onChange={(e) => setNewLandmarkNote(e.target.value)}
               />
@@ -1012,7 +1129,7 @@ export function CyberMapView({
 
             <div className="form-grid-2">
               <div className="form-field">
-                <label htmlFor="new-venue-min-price">Giá giờ thấp nhất (VNĐ/giờ)</label>
+                <label htmlFor="new-venue-min-price">Giá giờ từ (VNĐ/h)</label>
                 <input
                   id="new-venue-min-price"
                   type="number"
@@ -1022,9 +1139,8 @@ export function CyberMapView({
                   onChange={(e) => setNewMinPrice(Number(e.target.value))}
                 />
               </div>
-
               <div className="form-field">
-                <label htmlFor="new-venue-combo">Combo đêm 22h-6h (VNĐ)</label>
+                <label htmlFor="new-venue-combo">Combo đêm (VNĐ)</label>
                 <input
                   id="new-venue-combo"
                   type="number"
@@ -1038,7 +1154,7 @@ export function CyberMapView({
 
             <div className="form-grid-2">
               <div className="form-field">
-                <label htmlFor="new-venue-gpu">VGA phổ biến của dàn máy</label>
+                <label htmlFor="new-venue-gpu">VGA chính</label>
                 <input
                   id="new-venue-gpu"
                   className="input-control"
@@ -1046,9 +1162,8 @@ export function CyberMapView({
                   onChange={(e) => setNewGpu(e.target.value)}
                 />
               </div>
-
               <div className="form-field">
-                <label htmlFor="new-venue-hz">Tần số quét màn hình (Hz) &amp; Số máy</label>
+                <label htmlFor="new-venue-hz">Màn hình (Hz) &amp; Tổng máy</label>
                 <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <input
                     id="new-venue-hz"
@@ -1064,7 +1179,6 @@ export function CyberMapView({
                     style={{ width: '50%' }}
                     value={newTotalPcs}
                     onChange={(e) => setNewTotalPcs(Number(e.target.value))}
-                    aria-label="Tổng số máy"
                   />
                 </div>
               </div>
@@ -1095,40 +1209,37 @@ export function CyberMapView({
               </div>
             </div>
 
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '0.84rem',
-                cursor: 'pointer',
-              }}
-            >
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem' }}>
               <input
                 type="checkbox"
                 checked={newHasMobileWifi}
                 onChange={(e) => setNewHasMobileWifi(e.target.checked)}
               />
-              Quán có khu ngồi &amp; Wi-Fi tốc độ cao cho Game Thủ Mobile (Liên Quân, Tốc Chiến, PUBG Mobile)
+              Có khu Wi-Fi riêng cho Game Thủ Mobile (Liên Quân, Tốc Chiến, PUBG Mobile)
             </label>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setShowAddModal(false)}
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                id="btn-submit-new-venue"
-                className="btn btn-primary"
-                disabled={submittingNewVenue}
-              >
-                <CheckCircle2 size={16} />
-                Ghim Lên Bản Đồ &amp; Check-in GPS Đầu Tiên
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                <Compass size={13} /> Chống ghim trùng tự động trong bán kính 45m
+              </span>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setShowAddModal(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  id="btn-submit-new-venue"
+                  className="btn btn-primary"
+                  disabled={submittingNewVenue}
+                >
+                  <CheckCircle2 size={16} />
+                  Ghim &amp; Check-in GPS Đầu Tiên
+                </button>
+              </div>
             </div>
           </form>
         </div>

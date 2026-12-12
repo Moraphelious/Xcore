@@ -18,7 +18,8 @@ export interface AuthenticatedUser {
   display_name: string;
   avatar_initials: string;
   avatar_tone: string;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
+  region_name?: string;
   district_name: string;
   bio: string;
   play_schedule: string;
@@ -56,6 +57,7 @@ export async function loadUserWithPermissions(
       u.avatar_initials,
       u.avatar_tone,
       u.city_code,
+      COALESCE(ar.name, u.city_code) AS region_name,
       u.district_name,
       u.bio,
       u.play_schedule,
@@ -72,6 +74,7 @@ export async function loadUserWithPermissions(
       u.location_updated_at
     FROM users u
     LEFT JOIN roles r ON r.id = u.role_id
+    LEFT JOIN admin_regions ar ON ar.code = u.city_code
     WHERE u.id = $1
     LIMIT 1`,
     [userId]
@@ -106,6 +109,7 @@ export async function loadUserWithPermissions(
     avatar_initials: row.avatar_initials,
     avatar_tone: row.avatar_tone,
     city_code: row.city_code,
+    region_name: row.region_name,
     district_name: row.district_name,
     bio: row.bio,
     play_schedule: row.play_schedule,
@@ -212,7 +216,10 @@ export function userHasAnyAdminPermission(user: AuthenticatedUser | undefined): 
       p.roles_permissions?.read ||
       p.roles_permissions?.create ||
       p.roles_permissions?.update ||
-      p.roles_permissions?.delete
+      p.roles_permissions?.delete ||
+      p.system_errors?.read ||
+      p.system_errors?.update ||
+      p.system_errors?.delete
   );
 }
 
