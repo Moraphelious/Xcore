@@ -14,7 +14,8 @@ gamersRouter.get('/games', async (_req, res) => {
     res.json({ games: result.rows });
   } catch (err) {
     console.error('Error fetching game catalog:', err);
-    res.status(500).json({ error: 'Không tải được danh mục game.' });
+    const detail = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: `Không tải được danh mục game (${detail}). Xem /api/health để chẩn đoán.` });
   }
 });
 
