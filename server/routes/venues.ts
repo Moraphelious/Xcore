@@ -26,8 +26,8 @@ venuesRouter.get('/', async (req, res) => {
     const params: unknown[] = [];
     const conditions: string[] = [];
 
-    const userLat = lat ? Number(lat) : null;
-    const userLng = lng ? Number(lng) : null;
+    const userLat = lat ? Number(lat) : req.authUser?.home_lat ?? null;
+    const userLng = lng ? Number(lng) : req.authUser?.home_lng ?? null;
 
     if (city && city !== 'ALL') {
       params.push(String(city));

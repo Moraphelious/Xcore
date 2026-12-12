@@ -37,6 +37,11 @@ gamersRouter.get('/', async (_req, res) => {
         u.trust_weight::float8 AS trust_weight,
         u.karma_score,
         u.scout_title,
+        u.role_id,
+        COALESCE(r.code, 'gamer') AS role_code,
+        COALESCE(r.name, 'Game Thủ Thành Viên') AS role_name,
+        ST_Y(u.home_location::geometry) AS home_lat,
+        ST_X(u.home_location::geometry) AS home_lng,
         u.created_at,
         (
           SELECT COUNT(*)::int FROM venue_verifications vv
@@ -73,6 +78,8 @@ gamersRouter.get('/', async (_req, res) => {
           '[]'::json
         ) AS linked_accounts
       FROM users u
+      LEFT JOIN roles r ON r.id = u.role_id
+      WHERE COALESCE(u.is_active, TRUE) = TRUE
       ORDER BY u.karma_score DESC`
     );
 

@@ -4,10 +4,42 @@
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- 0. RBAC Roles & Feature Permissions
+CREATE TABLE IF NOT EXISTS roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(40) UNIQUE NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    is_system BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS app_features (
+    code VARCHAR(48) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    module_group VARCHAR(48) NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    sort_order INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS role_feature_permissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    feature_code VARCHAR(48) NOT NULL REFERENCES app_features(code) ON DELETE CASCADE,
+    can_create BOOLEAN NOT NULL DEFAULT FALSE,
+    can_read BOOLEAN NOT NULL DEFAULT FALSE,
+    can_update BOOLEAN NOT NULL DEFAULT FALSE,
+    can_delete BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (role_id, feature_code)
+);
+
 -- 1. Gamers / Users
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     username VARCHAR(40) UNIQUE NOT NULL,
+    email VARCHAR(120) UNIQUE,
+    password_hash TEXT,
     display_name VARCHAR(80) NOT NULL,
     avatar_initials VARCHAR(4) NOT NULL,
     avatar_tone VARCHAR(24) NOT NULL DEFAULT 'emerald',
@@ -19,6 +51,20 @@ CREATE TABLE IF NOT EXISTS users (
     trust_weight NUMERIC(4,2) NOT NULL DEFAULT 1.00,
     karma_score INT NOT NULL DEFAULT 100,
     scout_title VARCHAR(64) NOT NULL DEFAULT 'Tân Binh Dò Đường',
+    role_id UUID REFERENCES roles(id) ON DELETE SET NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    home_location GEOGRAPHY(Point, 4326),
+    location_updated_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_home_location ON users USING GIST (home_location);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(128) UNIQUE NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -166,5 +212,6 @@ CREATE TABLE IF NOT EXISTS social_posts (
     post_tag VARCHAR(32) NOT NULL DEFAULT 'review_quan' CHECK (post_tag IN ('review_quan', 'tim_team', 'highlight', 'giai_phong_trao')),
     content TEXT NOT NULL,
     likes_count INT NOT NULL DEFAULT 0,
+    is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

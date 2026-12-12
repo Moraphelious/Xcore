@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, Copy, Link2, MapPin, Plus, Share2, Shield, X } from 'lucide-react';
+import { Award, Copy, Link2, LocateFixed, MapPin, Plus, Share2, Shield, X } from 'lucide-react';
 import { CITY_META, xcoreApi } from '../api/client';
 import type { GameCatalogItem, GamerProfile } from '../types/xcore';
 import { AccountTierBadge, PlatformBadge } from './VerifiedBadge';
@@ -8,6 +8,9 @@ interface GamerPassportViewProps {
   gamers: GamerProfile[];
   currentGamer: GamerProfile | null;
   games: GameCatalogItem[];
+  onUpdateGpsLocation: () => Promise<void>;
+  updatingGps: boolean;
+  onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onRefreshData: () => Promise<void>;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
@@ -16,6 +19,9 @@ export function GamerPassportView({
   gamers,
   currentGamer,
   games,
+  onUpdateGpsLocation,
+  updatingGps,
+  onRequireAuth,
   onRefreshData,
   onNotify,
 }: GamerPassportViewProps) {
@@ -36,7 +42,7 @@ export function GamerPassportView({
 
   const displayedGamer = useMemo(() => {
     if (inspectedGamerId) {
-      return gamers.find((g) => g.id === inspectedGamerId) || currentGamer;
+      return gamers.find((g) => g.id === inspectedGamerId) || currentGamer || gamers[0] || null;
     }
     return currentGamer || gamers[0] || null;
   }, [gamers, inspectedGamerId, currentGamer]);
@@ -78,7 +84,10 @@ export function GamerPassportView({
 
   const handleSubmitLinkAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentGamer) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập để liên kết tài khoản game vào Gamer Passport!');
+      return;
+    }
     setSubmittingLink(true);
     try {
       await xcoreApi.linkGameAccount(currentGamer.id, {
@@ -137,20 +146,22 @@ export function GamerPassportView({
             Chia Sẻ Thẻ Bio (@{displayedGamer.username})
           </button>
 
-          {currentGamer && (
-            <button
-              type="button"
-              id="btn-open-link-account"
-              className="btn btn-primary"
-              onClick={() => {
-                handleGameSelectChange(selectedGameSlug);
-                setShowLinkModal(true);
-              }}
-            >
-              <Link2 size={16} />
-              Liên Kết Tài Khoản Game Mới
-            </button>
-          )}
+          <button
+            type="button"
+            id="btn-open-link-account"
+            className="btn btn-primary"
+            onClick={() => {
+              if (!currentGamer) {
+                onRequireAuth('Đăng nhập để liên kết tài khoản game lên Gamer Passport của bạn!');
+                return;
+              }
+              handleGameSelectChange(selectedGameSlug);
+              setShowLinkModal(true);
+            }}
+          >
+            <Link2 size={16} />
+            Liên Kết Tài Khoản Game Mới
+          </button>
         </div>
       </div>
 
@@ -206,11 +217,32 @@ export function GamerPassportView({
             {displayedGamer.bio}
           </p>
 
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <div>
               <MapPin size={13} style={{ display: 'inline', marginRight: 5 }} />
               Khu vực: <strong>{displayedGamer.district_name}, {CITY_META[displayedGamer.city_code].name}</strong>
             </div>
+            {displayedGamer.home_lat && displayedGamer.home_lng && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                Tọa độ GPS đã ghim:{' '}
+                <span className="mono">
+                  {Number(displayedGamer.home_lat).toFixed(4)}, {Number(displayedGamer.home_lng).toFixed(4)}
+                </span>
+              </div>
+            )}
+            {isOwnPassport && (
+              <button
+                type="button"
+                id="btn-passport-update-gps"
+                className="btn btn-secondary btn-sm"
+                style={{ width: 'fit-content', marginTop: '0.2rem' }}
+                disabled={updatingGps}
+                onClick={onUpdateGpsLocation}
+              >
+                <LocateFixed size={13} />
+                {updatingGps ? 'Đang cập nhật GPS...' : 'Cập nhật vị trí GPS hiện tại'}
+              </button>
+            )}
             <div>
               Khung giờ online: <strong className="mono">{displayedGamer.play_schedule}</strong>
             </div>

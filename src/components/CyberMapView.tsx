@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Compass,
+  ExternalLink,
   Flag,
   LocateFixed,
   MapPin,
@@ -16,6 +17,8 @@ import {
   ALLEY_LABELS,
   CITY_META,
   SCALE_LABELS,
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceMeters,
   formatVnd,
   xcoreApi,
 } from '../api/client';
@@ -47,6 +50,7 @@ interface CyberMapViewProps {
   games: GameCatalogItem[];
   onRefreshData: () => Promise<void>;
   onCreateLfgAtVenue: (venue: CyberVenue) => void;
+  onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
 
@@ -61,6 +65,7 @@ export function CyberMapView({
   games,
   onRefreshData,
   onCreateLfgAtVenue,
+  onRequireAuth,
   onNotify,
 }: CyberMapViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -189,7 +194,11 @@ export function CyberMapView({
     voteType: 'approve' | 'flag_closed',
     requireStrictGps: boolean
   ) => {
-    if (!selectedVenue || !currentGamer) return;
+    if (!selectedVenue) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập hoặc đăng ký tài khoản để Check-in GPS xác thực quán nét!');
+      return;
+    }
     setSubmittingVerify(true);
     try {
       const coords = await resolveUserCoordinates(selectedVenue);
@@ -238,6 +247,10 @@ export function CyberMapView({
   };
 
   const handleOpenAddModal = () => {
+    if (!currentGamer) {
+      onRequireAuth('Đăng nhập tài khoản Xcore để ghim quán nét mới lên CyberMap!');
+      return;
+    }
     const city = selectedCity === 'ALL' ? (currentGamer?.city_code ?? 'HN') : selectedCity;
     setNewCity(city);
     const baseCenter = CITY_META[city].center;
@@ -474,6 +487,12 @@ export function CyberMapView({
                   <div className="venue-meta-chips">
                     <span className="meta-chip">{SCALE_LABELS[venue.venue_scale]}</span>
                     <span className="meta-chip mono">{venue.total_pcs} máy</span>
+                    {venue.user_distance_meters !== null &&
+                      venue.user_distance_meters !== undefined && (
+                        <span className="distance-pill mono">
+                          Cách bạn {formatDistanceMeters(venue.user_distance_meters)}
+                        </span>
+                      )}
                     {venue.night_combo_vnd && (
                       <span className="meta-chip mono">
                         Combo đêm {formatVnd(venue.night_combo_vnd)}
@@ -489,6 +508,17 @@ export function CyberMapView({
                         {venue.open_lfg_count} kèo đang hẹn tại đây
                       </span>
                     )}
+                    <a
+                      href={buildGoogleMapsDirectionsUrl(venue.lat, venue.lng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-maps btn-sm"
+                      style={{ marginLeft: 'auto', padding: '0.2rem 0.55rem', fontSize: '0.74rem' }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Navigation size={12} />
+                      Google Maps
+                    </a>
                   </div>
 
                   {isPending && (
@@ -589,6 +619,17 @@ export function CyberMapView({
                     <Users size={14} />
                     Tạo Phòng Hẹn Lập Team Tại Quán Này
                   </button>
+                  <a
+                    id="btn-venue-google-maps"
+                    href={buildGoogleMapsDirectionsUrl(selectedVenue.lat, selectedVenue.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-maps btn-sm"
+                  >
+                    <Navigation size={14} />
+                    Chỉ đường Google Maps
+                    <ExternalLink size={12} />
+                  </a>
                   <span className="meta-chip mono" style={{ alignSelf: 'center' }}>
                     {selectedVenue.billing_software} ·{' '}
                     {selectedVenue.is_24h ? 'Mở xuyên đêm 24/7' : 'Đóng cửa 23:30'}

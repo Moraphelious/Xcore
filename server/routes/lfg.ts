@@ -6,9 +6,25 @@ export const lfgRouter = Router();
 // GET /api/lfg - List LFG Parties (PC & Mobile, Online & Offline LAN at CyberMap Venues)
 lfgRouter.get('/', async (req, res) => {
   try {
-    const { platform, gameSlug, city, mode } = req.query;
+    const { platform, gameSlug, city, mode, lat, lng, sort, radiusKm } = req.query;
     const params: unknown[] = [];
     const conditions: string[] = [];
+
+    const rawLat = lat !== undefined && lat !== '' ? Number(lat) : req.authUser?.home_lat ?? null;
+    const rawLng = lng !== undefined && lng !== '' ? Number(lng) : req.authUser?.home_lng ?? null;
+    const hasCoords =
+      rawLat !== null &&
+      rawLng !== null &&
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng);
+
+    let distanceSelect = 'NULL::float8 AS distance_meters';
+    if (hasCoords) {
+      params.push(rawLng, rawLat);
+      const lngIdx = params.length - 1;
+      const latIdx = params.length;
+      distanceSelect = `CASE WHEN cv.location IS NOT NULL THEN ROUND(ST_Distance(cv.location, ST_SetSRID(ST_MakePoint($${lngIdx}::float8, $${latIdx}::float8), 4326)::geography)::numeric, 1)::float8 ELSE NULL END AS distance_meters`;
+    }
 
     if (platform && platform !== 'ALL') {
       params.push(String(platform));
@@ -31,8 +47,23 @@ lfgRouter.get('/', async (req, res) => {
       conditions.push(`lp.is_offline_lan = FALSE`);
     }
 
+    const parsedRadiusKm = radiusKm !== undefined && radiusKm !== '' ? Number(radiusKm) : 0;
+    if (hasCoords && Number.isFinite(parsedRadiusKm) && parsedRadiusKm > 0) {
+      params.push(parsedRadiusKm * 1000);
+      const radIdx = params.length;
+      // Note: $1/$2 hold lng/lat when hasCoords is true
+      conditions.push(
+        `cv.location IS NOT NULL AND ST_DWithin(cv.location, ST_SetSRID(ST_MakePoint($1::float8, $2::float8), 4326)::geography, $${radIdx}::float8)`
+      );
+    }
+
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const orderClause =
+      sort === 'nearest' && hasCoords
+        ? `ORDER BY CASE WHEN cv.location IS NOT NULL THEN 0 ELSE 1 END ASC, distance_meters ASC NULLS LAST, lp.created_at DESC`
+        : `ORDER BY lp.created_at DESC`;
 
     const result = await pool.query(
       `SELECT
@@ -52,6 +83,9 @@ lfgRouter.get('/', async (req, res) => {
         cv.alley_access_type AS venue_alley_type,
         cv.verification_status AS venue_verification_status,
         cv.min_price_vnd AS venue_min_price_vnd,
+        ST_Y(cv.location::geometry) AS venue_lat,
+        ST_X(cv.location::geometry) AS venue_lng,
+        ${distanceSelect},
         lp.max_slots,
         lp.rank_requirement,
         lp.roles_needed,
@@ -109,7 +143,7 @@ lfgRouter.get('/', async (req, res) => {
       JOIN users hu ON hu.id = lp.host_id
       LEFT JOIN cyber_venues cv ON cv.id = lp.venue_id
       ${whereClause}
-      ORDER BY lp.created_at DESC`,
+      ${orderClause}`,
       params
     );
 
@@ -141,7 +175,9 @@ lfgRouter.post('/', async (req, res) => {
       note,
     } = req.body;
 
-    if (!hostId || !title || !gameSlug) {
+    const effectiveHostId = req.authUser?.id || hostId;
+
+    if (!effectiveHostId || !title || !gameSlug) {
       res.status(400).json({ error: 'Thiếu thông tin tiêu đề kèo hoặc tựa game.' });
       return;
     }
@@ -156,7 +192,7 @@ lfgRouter.post('/', async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
       RETURNING id`,
       [
-        hostId,
+        effectiveHostId,
         String(title).trim(),
         gameSlug,
         String(modeLabel || (isOfflineLan ? 'Offline LAN / Cafe' : 'Ranked Online')).trim(),
@@ -177,7 +213,7 @@ lfgRouter.post('/', async (req, res) => {
     await client.query(
       `INSERT INTO lfg_members (party_id, user_id, selected_role)
        VALUES ($1, $2, $3)`,
-      [partyId, hostId, String(hostRole || 'Host / IGL')]
+      [partyId, effectiveHostId, String(hostRole || 'Host / IGL')]
     );
 
     await client.query(
@@ -185,7 +221,7 @@ lfgRouter.post('/', async (req, res) => {
        VALUES ($1, $2, $3)`,
       [
         partyId,
-        hostId,
+        effectiveHostId,
         isOfflineLan
           ? 'Đã mở phòng hẹn Offline! Anh em tham gia báo vị trí và giờ tới quán nhé.'
           : 'Đã mở phòng tìm đồng đội Online! Vào phòng copy IGN kết bạn chiến luôn nhé.',
@@ -209,8 +245,9 @@ lfgRouter.post('/:id/join', async (req, res) => {
   try {
     const partyId = req.params.id;
     const { userId, selectedRole } = req.body;
+    const effectiveUserId = req.authUser?.id || userId;
 
-    if (!userId) {
+    if (!effectiveUserId) {
       res.status(400).json({ error: 'Thiếu thông tin người tham gia.' });
       return;
     }
@@ -234,7 +271,7 @@ lfgRouter.post('/:id/join', async (req, res) => {
 
     const alreadyRes = await client.query(
       `SELECT 1 FROM lfg_members WHERE party_id = $1 AND user_id = $2`,
-      [partyId, userId]
+      [partyId, effectiveUserId]
     );
 
     if (alreadyRes.rowCount && alreadyRes.rowCount > 0) {
@@ -252,7 +289,7 @@ lfgRouter.post('/:id/join', async (req, res) => {
     await client.query(
       `INSERT INTO lfg_members (party_id, user_id, selected_role)
        VALUES ($1, $2, $3)`,
-      [partyId, userId, String(selectedRole || 'Flex')]
+      [partyId, effectiveUserId, String(selectedRole || 'Flex')]
     );
 
     if (party.current_count + 1 >= party.max_slots) {
@@ -302,7 +339,8 @@ lfgRouter.get('/:id/messages', async (req, res) => {
 lfgRouter.post('/:id/messages', async (req, res) => {
   try {
     const { userId, content } = req.body;
-    if (!userId || !content || !String(content).trim()) {
+    const effectiveUserId = req.authUser?.id || userId;
+    if (!effectiveUserId || !content || !String(content).trim()) {
       res.status(400).json({ error: 'Tin nhắn không được để trống.' });
       return;
     }
@@ -311,7 +349,7 @@ lfgRouter.post('/:id/messages', async (req, res) => {
       `INSERT INTO lfg_messages (party_id, user_id, content)
        VALUES ($1, $2, $3)
        RETURNING id, created_at`,
-      [req.params.id, userId, String(content).trim()]
+      [req.params.id, effectiveUserId, String(content).trim()]
     );
 
     res.status(201).json({ messageId: insertRes.rows[0].id });
@@ -326,11 +364,12 @@ lfgRouter.get('/feed/posts', async (req, res) => {
   try {
     const { city } = req.query;
     const params: unknown[] = [];
-    let where = '';
+    const conds: string[] = ['COALESCE(sp.is_hidden, FALSE) = FALSE'];
     if (city && city !== 'ALL') {
       params.push(String(city));
-      where = `WHERE u.city_code = $1 OR cv.city_code = $1`;
+      conds.push(`(u.city_code = $1 OR cv.city_code = $1)`);
     }
+    const where = `WHERE ${conds.join(' AND ')}`;
 
     const result = await pool.query(
       `SELECT
@@ -371,7 +410,8 @@ lfgRouter.get('/feed/posts', async (req, res) => {
 lfgRouter.post('/feed/posts', async (req, res) => {
   try {
     const { authorId, gameSlug, venueId, postTag, content } = req.body;
-    if (!authorId || !content || !String(content).trim()) {
+    const effectiveAuthorId = req.authUser?.id || authorId;
+    if (!effectiveAuthorId || !content || !String(content).trim()) {
       res.status(400).json({ error: 'Nội dung bài đăng không được để trống.' });
       return;
     }
@@ -381,7 +421,7 @@ lfgRouter.post('/feed/posts', async (req, res) => {
        VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
       [
-        authorId,
+        effectiveAuthorId,
         gameSlug || null,
         venueId || null,
         postTag || 'review_quan',
