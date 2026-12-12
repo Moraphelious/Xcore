@@ -60,6 +60,11 @@ export interface GamerProfile {
   scout_title: string;
   gps_verified_contributions?: number;
   venues_discovered?: number;
+  role_id?: string | null;
+  role_code?: string;
+  role_name?: string;
+  home_lat?: number | null;
+  home_lng?: number | null;
   linked_accounts: LinkedGameAccount[];
 }
 
@@ -165,6 +170,9 @@ export interface LfgParty {
   venue_alley_type: AlleyAccessType | null;
   venue_verification_status: VerificationStatus | null;
   venue_min_price_vnd: number | null;
+  venue_lat?: number | null;
+  venue_lng?: number | null;
+  distance_meters?: number | null;
   max_slots: number;
   rank_requirement: string;
   roles_needed: string[];
@@ -210,4 +218,155 @@ export interface SocialPost {
   venue_district: string | null;
   venue_city: string | null;
   venue_verification_status: VerificationStatus | null;
+}
+
+export type CrudAction = 'create' | 'read' | 'update' | 'delete';
+
+export interface FeaturePermission {
+  create: boolean;
+  read: boolean;
+  update: boolean;
+  delete: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  email: string | null;
+  display_name: string;
+  avatar_initials: string;
+  avatar_tone: string;
+  city_code: 'HN' | 'HCM' | 'DN';
+  district_name: string;
+  bio: string;
+  play_schedule: string;
+  playstyle_tags: string[];
+  trust_weight: number;
+  karma_score: number;
+  scout_title: string;
+  is_active: boolean;
+  role_id: string | null;
+  role_code: string;
+  role_name: string;
+  home_lat: number | null;
+  home_lng: number | null;
+  location_updated_at: string | null;
+  permissions: Record<string, FeaturePermission>;
+}
+
+export interface RbacRole {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  is_system: boolean;
+  created_at: string;
+  user_count: number;
+}
+
+export interface AppFeature {
+  code: string;
+  name: string;
+  module_group: string;
+  description: string;
+  sort_order: number;
+}
+
+export interface RoleFeaturePermission {
+  role_id: string;
+  feature_code: string;
+  can_create: boolean;
+  can_read: boolean;
+  can_update: boolean;
+  can_delete: boolean;
+}
+
+export interface AdminOverview {
+  users_total: number;
+  users_active: number;
+  games_total: number;
+  games_pc: number;
+  games_mobile: number;
+  venues_total: number;
+  venues_verified: number;
+  venues_pending: number;
+  lfg_total: number;
+  lfg_open: number;
+  posts_total: number;
+  posts_hidden: number;
+  roles_total: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  username: string;
+  email: string | null;
+  display_name: string;
+  avatar_initials: string;
+  avatar_tone: string;
+  city_code: 'HN' | 'HCM' | 'DN';
+  district_name: string;
+  trust_weight: number;
+  karma_score: number;
+  scout_title: string;
+  is_active: boolean;
+  role_id: string | null;
+  role_code: string;
+  role_name: string;
+  created_at: string;
+  linked_accounts_count: number;
+}
+
+export interface AdminVenueItem {
+  id: string;
+  slug: string;
+  name: string;
+  venue_scale: VenueScale;
+  city_code: 'HN' | 'HCM' | 'DN';
+  district_name: string;
+  street_address: string;
+  min_price_vnd: number;
+  max_price_vnd: number;
+  night_combo_vnd: number | null;
+  total_pcs: number;
+  is_24h: boolean;
+  has_mobile_wifi_lounge: boolean;
+  verification_status: VerificationStatus;
+  trust_score: number;
+  verified_voter_count: number;
+  gps_checkin_count: number;
+  flag_count: number;
+  created_at: string;
+  submitter_username: string | null;
+}
+
+export interface AdminLfgItem {
+  id: string;
+  title: string;
+  game_slug: string;
+  game_short_name: string;
+  game_platform: 'PC' | 'MOBILE' | 'CROSS';
+  city_code: 'HN' | 'HCM' | 'DN';
+  is_offline_lan: boolean;
+  max_slots: number;
+  status: 'open' | 'full' | 'closed';
+  scheduled_label: string;
+  created_at: string;
+  host_username: string;
+  host_display_name: string;
+  venue_name: string | null;
+  member_count: number;
+}
+
+export interface AdminPostItem {
+  id: string;
+  post_tag: 'review_quan' | 'tim_team' | 'highlight' | 'giai_phong_trao';
+  content: string;
+  likes_count: number;
+  is_hidden: boolean;
+  created_at: string;
+  author_username: string;
+  author_display_name: string;
+  game_short_name: string | null;
+  venue_name: string | null;
 }

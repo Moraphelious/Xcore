@@ -2,15 +2,24 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   Copy,
+  ExternalLink,
+  LocateFixed,
   MapPin,
   MessageSquare,
   Mic,
+  Navigation,
   Plus,
   Send,
   UserPlus,
   X,
 } from 'lucide-react';
-import { CITY_META, formatVnd, xcoreApi } from '../api/client';
+import {
+  CITY_META,
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceMeters,
+  formatVnd,
+  xcoreApi,
+} from '../api/client';
 import type {
   CityCode,
   CyberVenue,
@@ -31,9 +40,15 @@ interface LfgArenaViewProps {
   venues: CyberVenue[];
   selectedCity: CityCode;
   currentGamer: GamerProfile | null;
+  userCoords: { lat: number; lng: number } | null;
+  sortNearest: boolean;
+  onToggleSortNearest: (val: boolean) => void;
+  onUpdateGpsLocation: () => Promise<void>;
+  updatingGps: boolean;
   preselectedVenue: CyberVenue | null;
   onClearPreselectedVenue: () => void;
   onJumpToVenueOnMap: (venueId: string) => void;
+  onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onRefreshData: () => Promise<void>;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
@@ -44,9 +59,15 @@ export function LfgArenaView({
   venues,
   selectedCity,
   currentGamer,
+  userCoords,
+  sortNearest,
+  onToggleSortNearest,
+  onUpdateGpsLocation,
+  updatingGps,
   preselectedVenue,
   onClearPreselectedVenue,
   onJumpToVenueOnMap,
+  onRequireAuth,
   onRefreshData,
   onNotify,
 }: LfgArenaViewProps) {
@@ -113,7 +134,10 @@ export function LfgArenaView({
   };
 
   const handleJoinParty = async (party: LfgParty) => {
-    if (!currentGamer) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập hoặc đăng ký tài khoản để xin vào phòng LFG!');
+      return;
+    }
     try {
       const roleToPick = party.roles_needed[0] || 'Flex';
       await xcoreApi.joinLfgParty(party.id, {
@@ -142,7 +166,11 @@ export function LfgArenaView({
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChatParty || !currentGamer || !chatInput.trim()) return;
+    if (!activeChatParty || !chatInput.trim()) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập để nhắn tin trong phòng LFG!');
+      return;
+    }
     try {
       await xcoreApi.sendLfgMessage(activeChatParty.id, {
         userId: currentGamer.id,
@@ -159,7 +187,10 @@ export function LfgArenaView({
 
   const handleCreateParty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentGamer) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập hoặc đăng ký tài khoản để mở phòng tìm đồng đội!');
+      return;
+    }
     setSubmittingParty(true);
     try {
       const targetVenue = venues.find((v) => v.id === venueId);
@@ -205,8 +236,8 @@ export function LfgArenaView({
         <div>
           <h1 id="lfg-heading">Sảnh Lập Team &amp; Hẹn Kèo (PC &amp; Mobile)</h1>
           <p className="page-lead">
-            Xem sẵn tài khoản IGN/UID đã liên kết của từng thành viên trong phòng — chọn chơi{' '}
-            <strong>Online ngay</strong> hoặc chốt <strong>Offline LAN / Cafe Mobile</strong> gắn trực tiếp với quán nét trên CyberMap.
+            Xem sẵn tài khoản IGN/UID đã liên kết của từng thành viên trong phòng — ưu tiên{' '}
+            <strong>tìm kèo gần vị trí GPS của bạn nhất</strong> hoặc hẹn Offline tại CyberMap.
           </p>
         </div>
 
@@ -215,6 +246,10 @@ export function LfgArenaView({
           id="btn-open-create-lfg"
           className="btn btn-primary"
           onClick={() => {
+            if (!currentGamer) {
+              onRequireAuth('Đăng nhập tài khoản Xcore để tạo phòng tìm đồng đội!');
+              return;
+            }
             if (!venueId && venues[0]) setVenueId(venues[0].id);
             setShowCreateModal(true);
           }}
@@ -224,7 +259,7 @@ export function LfgArenaView({
         </button>
       </div>
 
-      {/* Filters */}
+      {/* Filters + GPS Nearest Controls */}
       <div className="surface-card filter-toolbar">
         <div className="city-pill-group" role="group" aria-label="Lọc nền tảng PC hoặc Mobile">
           <button
@@ -278,6 +313,37 @@ export function LfgArenaView({
           <option value="OFFLINE_LAN">Chỉ kèo Offline tại Quán Nét / Cyber</option>
           <option value="ONLINE">Chỉ kèo Online từ xa</option>
         </select>
+
+        <div className="gps-lfg-controls">
+          <button
+            type="button"
+            id="btn-lfg-sort-nearest"
+            className={`btn btn-sm ${sortNearest ? 'btn-verify' : 'btn-secondary'}`}
+            onClick={() => onToggleSortNearest(!sortNearest)}
+            title="Sắp xếp các kèo gần tọa độ GPS của bạn lên đầu"
+          >
+            <MapPin size={14} />
+            {sortNearest ? 'Đang xếp gần tôi nhất' : 'Kèo gần tôi nhất (GPS)'}
+          </button>
+
+          <button
+            type="button"
+            id="btn-lfg-update-gps"
+            className="btn btn-secondary btn-sm"
+            disabled={updatingGps}
+            onClick={onUpdateGpsLocation}
+            title="Cập nhật vị trí GPS thực tế để tìm kèo gần bạn"
+          >
+            <LocateFixed size={14} />
+            {updatingGps ? 'Đang lấy GPS...' : 'Cập nhật GPS'}
+          </button>
+
+          {userCoords && (
+            <span className="meta-chip mono" style={{ fontSize: '0.73rem' }}>
+              GPS: {userCoords.lat.toFixed(3)}, {userCoords.lng.toFixed(3)}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* LFG Cards */}
@@ -311,9 +377,17 @@ export function LfgArenaView({
                     </span>
                   </div>
 
-                  <span className="mono meta-chip">
-                    Slot {party.members.length}/{party.max_slots}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    {party.distance_meters !== null &&
+                      party.distance_meters !== undefined && (
+                        <span className="distance-pill mono">
+                          Cách bạn {formatDistanceMeters(party.distance_meters)}
+                        </span>
+                      )}
+                    <span className="mono meta-chip">
+                      Slot {party.members.length}/{party.max_slots}
+                    </span>
+                  </div>
                 </div>
 
                 <h3>{party.title}</h3>
@@ -353,15 +427,29 @@ export function LfgArenaView({
                       </div>
                     </div>
 
-                    {party.venue_id && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onJumpToVenueOnMap(party.venue_id!)}
-                      >
-                        Xem Map
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      {party.venue_id && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onJumpToVenueOnMap(party.venue_id!)}
+                        >
+                          Xem Map
+                        </button>
+                      )}
+                      {party.venue_lat && party.venue_lng && (
+                        <a
+                          href={buildGoogleMapsDirectionsUrl(party.venue_lat, party.venue_lng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-maps btn-sm"
+                        >
+                          <Navigation size={12} />
+                          Google Maps
+                          <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 )}
 

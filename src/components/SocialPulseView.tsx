@@ -15,6 +15,7 @@ interface SocialPulseViewProps {
   venues: CyberVenue[];
   currentGamer: GamerProfile | null;
   onJumpToVenueOnMap: (venueId: string) => void;
+  onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onRefreshData: () => Promise<void>;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
@@ -32,6 +33,7 @@ export function SocialPulseView({
   venues,
   currentGamer,
   onJumpToVenueOnMap,
+  onRequireAuth,
   onRefreshData,
   onNotify,
 }: SocialPulseViewProps) {
@@ -43,7 +45,11 @@ export function SocialPulseView({
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentGamer || !content.trim()) return;
+    if (!currentGamer) {
+      onRequireAuth('Vui lòng đăng nhập để đăng bài lên Bảng tin cộng đồng Xcore!');
+      return;
+    }
+    if (!content.trim()) return;
     setPosting(true);
     try {
       await xcoreApi.createFeedPost({
@@ -90,8 +96,8 @@ export function SocialPulseView({
 
       <div className="pulse-layout">
         <div>
-          {/* Composer */}
-          {currentGamer && (
+          {/* Composer or Guest Prompt */}
+          {currentGamer ? (
             <form className="surface-card post-composer" onSubmit={handlePublish}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                 <span className={`avatar-badge tone-${currentGamer.avatar_tone}`}>
@@ -168,6 +174,32 @@ export function SocialPulseView({
                 </button>
               </div>
             </form>
+          ) : (
+            <div
+              className="surface-card post-composer"
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>Bạn đang xem Bảng tin ở chế độ Khách</strong>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  Đăng nhập hoặc đăng ký tài khoản để đăng review quán nét &amp; rủ anh em lập team.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() =>
+                  onRequireAuth('Đăng nhập tài khoản Xcore để đăng bài lên Bảng tin!')
+                }
+              >
+                Đăng nhập để đăng bài
+              </button>
+            </div>
           )}
 
           {/* Feed List */}

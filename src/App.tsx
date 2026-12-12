@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
-import { xcoreApi } from './api/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, ShieldAlert, Sparkles } from 'lucide-react';
+import { canAccessAdmin, xcoreApi } from './api/client';
 import type {
+  AuthUser,
   CityCode,
   CyberVenue,
   GameCatalogItem,
@@ -15,6 +16,8 @@ import { CyberMapView } from './components/CyberMapView';
 import { LfgArenaView } from './components/LfgArenaView';
 import { GamerPassportView } from './components/GamerPassportView';
 import { SocialPulseView } from './components/SocialPulseView';
+import { AdminConsoleView } from './components/AdminConsoleView';
+import { AuthModal } from './components/AuthModal';
 
 const DEFAULT_RULES: VerificationRules = {
   MIN_TRUST_SCORE: 180,
@@ -23,13 +26,34 @@ const DEFAULT_RULES: VerificationRules = {
   MAX_GPS_RADIUS_METERS: 200,
 };
 
+function tabFromPath(pathname: string): ActiveTab {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean.startsWith('/lfg')) return 'lfg';
+  if (clean.startsWith('/pulse')) return 'pulse';
+  if (clean.startsWith('/passport') || clean.startsWith('/me')) return 'passport';
+  if (clean.startsWith('/admin')) return 'admin';
+  return 'map';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('map');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    tabFromPath(window.location.pathname)
+  );
   const [selectedCity, setSelectedCity] = useState<CityCode>('ALL');
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [lfgSortNearest, setLfgSortNearest] = useState<boolean>(true);
+  const [updatingGps, setUpdatingGps] = useState(false);
+
+  const [authModalState, setAuthModalState] = useState<{
+    open: boolean;
+    mode: 'login' | 'register';
+    hint?: string;
+  }>({ open: false, mode: 'login' });
 
   const [games, setGames] = useState<GameCatalogItem[]>([]);
   const [gamers, setGamers] = useState<GamerProfile[]>([]);
-  const [currentGamerId, setCurrentGamerId] = useState<string>('');
   const [venues, setVenues] = useState<CyberVenue[]>([]);
   const [rules, setRules] = useState<VerificationRules>(DEFAULT_RULES);
   const [parties, setParties] = useState<LfgParty[]>([]);
@@ -44,6 +68,11 @@ export default function App() {
     tone: 'default' | 'blue-tick' | 'error';
   } | null>(null);
 
+  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  coordsRef.current = userCoords;
+  const sortNearestRef = useRef<boolean>(lfgSortNearest);
+  sortNearestRef.current = lfgSortNearest;
+
   const notify = useCallback(
     (message: string, tone: 'default' | 'blue-tick' | 'error' = 'default') => {
       setToast({ message, tone });
@@ -57,49 +86,215 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const loadAllData = useCallback(async () => {
-    try {
-      const [gamesRes, gamersRes, venuesRes, lfgRes, feedRes] = await Promise.all([
-        xcoreApi.getGames(),
-        xcoreApi.getGamers(),
-        xcoreApi.getVenues({}),
-        xcoreApi.getLfgParties({}),
-        xcoreApi.getFeedPosts(),
-      ]);
-
-      setGames(gamesRes.games);
-      setGamers(gamersRes.gamers);
-      setVenues(venuesRes.venues);
-      setRules(venuesRes.rules);
-      setParties(lfgRes.parties);
-      setPosts(feedRes.posts);
-
-      setCurrentGamerId((prev) => prev || gamersRes.gamers[0]?.id || '');
-    } catch (err) {
-      notify(
-        err instanceof Error
-          ? `Lỗi kết nối API PostGIS: ${err.message}`
-          : 'Không thể kết nối máy chủ Xcore.',
-        'error'
-      );
-    } finally {
-      setLoading(false);
+  const navigateToTab = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+    const targetPath = tab === 'map' ? '/map' : `/${tab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
     }
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
-    loadAllData();
-  }, [loadAllData]);
+    const onPopState = () => {
+      setActiveTab(tabFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
-  const currentGamer = useMemo(
-    () => gamers.find((g) => g.id === currentGamerId) || gamers[0] || null,
-    [gamers, currentGamerId]
+  const loadAllData = useCallback(
+    async (
+      overrideCoords?: { lat: number; lng: number } | null,
+      overrideSortNearest?: boolean
+    ) => {
+      const effectiveCoords =
+        overrideCoords !== undefined ? overrideCoords : coordsRef.current;
+      const effectiveSort =
+        overrideSortNearest !== undefined ? overrideSortNearest : sortNearestRef.current;
+
+      try {
+        const [gamesRes, gamersRes, venuesRes, lfgRes, feedRes] = await Promise.all([
+          xcoreApi.getGames(),
+          xcoreApi.getGamers(),
+          xcoreApi.getVenues(
+            effectiveCoords
+              ? { lat: effectiveCoords.lat, lng: effectiveCoords.lng }
+              : {}
+          ),
+          xcoreApi.getLfgParties({
+            ...(effectiveCoords
+              ? { lat: effectiveCoords.lat, lng: effectiveCoords.lng }
+              : {}),
+            sort: effectiveSort ? 'nearest' : 'newest',
+          }),
+          xcoreApi.getFeedPosts(),
+        ]);
+
+        setGames(gamesRes.games);
+        setGamers(gamersRes.gamers);
+        setVenues(venuesRes.venues);
+        setRules(venuesRes.rules);
+        setParties(lfgRes.parties);
+        setPosts(feedRes.posts);
+      } catch (err) {
+        notify(
+          err instanceof Error
+            ? `Lỗi kết nối API PostGIS: ${err.message}`
+            : 'Không thể kết nối máy chủ Xcore.',
+          'error'
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [notify]
   );
 
-  const handleCreateLfgAtVenue = useCallback((venue: CyberVenue) => {
-    setPreselectedVenueForLfg(venue);
-    setActiveTab('lfg');
-  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let initialUser: AuthUser | null = null;
+      try {
+        const meRes = await xcoreApi.auth.me();
+        initialUser = meRes.user;
+      } catch {
+        initialUser = null;
+      }
+      if (cancelled) return;
+
+      let initialCoords: { lat: number; lng: number } | null = null;
+      if (initialUser) {
+        setAuthUser(initialUser);
+        if (initialUser.home_lat && initialUser.home_lng) {
+          initialCoords = { lat: initialUser.home_lat, lng: initialUser.home_lng };
+          setUserCoords(initialCoords);
+        }
+        setSelectedCity(initialUser.city_code);
+      }
+      await loadAllData(initialCoords, true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAllData]);
+
+  const currentGamer = useMemo<GamerProfile | null>(() => {
+    if (!authUser) return null;
+    const found = gamers.find((g) => g.id === authUser.id);
+    if (found) return found;
+    return {
+      ...authUser,
+      linked_accounts: [],
+    };
+  }, [authUser, gamers]);
+
+  const openAuthModal = useCallback(
+    (mode: 'login' | 'register', hint?: string) => {
+      setAuthModalState({ open: true, mode, hint });
+    },
+    []
+  );
+
+  const handleRequireAuth = useCallback(
+    (hint: string, mode: 'login' | 'register' = 'login') => {
+      openAuthModal(mode, hint);
+    },
+    [openAuthModal]
+  );
+
+  const handleAuthSuccess = useCallback(
+    async (user: AuthUser) => {
+      setAuthUser(user);
+      setSelectedCity(user.city_code);
+      const nextCoords =
+        user.home_lat && user.home_lng
+          ? { lat: user.home_lat, lng: user.home_lng }
+          : coordsRef.current;
+      if (nextCoords) {
+        setUserCoords(nextCoords);
+      }
+      await loadAllData(nextCoords, sortNearestRef.current);
+    },
+    [loadAllData]
+  );
+
+  const handleLogout = useCallback(async () => {
+    await xcoreApi.auth.logout();
+    setAuthUser(null);
+    if (activeTab === 'admin') {
+      navigateToTab('map');
+    }
+    notify('Đã đăng xuất tài khoản Xcore.');
+    await loadAllData(userCoords, sortNearestRef.current);
+  }, [activeTab, navigateToTab, notify, loadAllData, userCoords]);
+
+  const handleUpdateGpsLocation = useCallback(async () => {
+    if (!navigator.geolocation) {
+      notify('Trình duyệt không hỗ trợ định vị GPS.', 'error');
+      return;
+    }
+    setUpdatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const nextCoords = { lat, lng };
+        setUserCoords(nextCoords);
+        try {
+          if (authUser) {
+            const updated = await xcoreApi.auth.updateLocation(nextCoords);
+            setAuthUser(updated.user);
+            setSelectedCity(updated.user.city_code);
+          }
+          setLfgSortNearest(true);
+          await loadAllData(nextCoords, true);
+          notify(
+            `Đã cập nhật GPS (${lat.toFixed(4)}, ${lng.toFixed(4)}) và tìm các kèo gần bạn nhất!`,
+            'blue-tick'
+          );
+        } catch (err) {
+          notify(
+            err instanceof Error ? err.message : 'Lỗi cập nhật vị trí GPS.',
+            'error'
+          );
+        } finally {
+          setUpdatingGps(false);
+        }
+      },
+      () => {
+        setUpdatingGps(false);
+        notify(
+          'Không lấy được tọa độ GPS từ trình duyệt. Hãy bật quyền Vị trí rồi thử lại.',
+          'error'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 7000 }
+    );
+  }, [authUser, loadAllData, notify]);
+
+  const handleToggleSortNearest = useCallback(
+    async (val: boolean) => {
+      setLfgSortNearest(val);
+      if (val && !userCoords) {
+        await handleUpdateGpsLocation();
+      } else {
+        await loadAllData(userCoords, val);
+      }
+    },
+    [handleUpdateGpsLocation, loadAllData, userCoords]
+  );
+
+  const handleCreateLfgAtVenue = useCallback(
+    (venue: CyberVenue) => {
+      if (!authUser) {
+        openAuthModal('login', 'Đăng nhập tài khoản Xcore để mở phòng hẹn tại quán nét này!');
+        return;
+      }
+      setPreselectedVenueForLfg(venue);
+      navigateToTab('lfg');
+    },
+    [authUser, navigateToTab, openAuthModal]
+  );
 
   const handleJumpToVenueOnMap = useCallback(
     (venueId: string) => {
@@ -107,29 +302,21 @@ export default function App() {
       if (target) {
         setSelectedCity(target.city_code);
       }
-      setActiveTab('map');
+      navigateToTab('map');
     },
-    [venues]
+    [venues, navigateToTab]
   );
 
   return (
     <div className="app-shell">
       <TopNav
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={navigateToTab}
         selectedCity={selectedCity}
         onSelectCity={setSelectedCity}
-        gamers={gamers}
-        currentGamer={currentGamer}
-        onSwitchGamer={(id) => {
-          setCurrentGamerId(id);
-          const switched = gamers.find((g) => g.id === id);
-          if (switched) {
-            notify(
-              `Đã chuyển sang tài khoản @${switched.username} (${switched.scout_title} · Trọng số ${switched.trust_weight}x)`
-            );
-          }
-        }}
+        authUser={authUser}
+        onOpenAuth={openAuthModal}
+        onLogout={handleLogout}
         venueCount={venues.length}
         openPartyCount={parties.filter((p) => p.status === 'open').length}
       />
@@ -151,8 +338,9 @@ export default function App() {
                 onSelectCity={setSelectedCity}
                 currentGamer={currentGamer}
                 games={games}
-                onRefreshData={loadAllData}
+                onRefreshData={() => loadAllData()}
                 onCreateLfgAtVenue={handleCreateLfgAtVenue}
+                onRequireAuth={handleRequireAuth}
                 onNotify={notify}
               />
             )}
@@ -164,10 +352,16 @@ export default function App() {
                 venues={venues}
                 selectedCity={selectedCity}
                 currentGamer={currentGamer}
+                userCoords={userCoords}
+                sortNearest={lfgSortNearest}
+                onToggleSortNearest={handleToggleSortNearest}
+                onUpdateGpsLocation={handleUpdateGpsLocation}
+                updatingGps={updatingGps}
                 preselectedVenue={preselectedVenueForLfg}
                 onClearPreselectedVenue={() => setPreselectedVenueForLfg(null)}
                 onJumpToVenueOnMap={handleJumpToVenueOnMap}
-                onRefreshData={loadAllData}
+                onRequireAuth={handleRequireAuth}
+                onRefreshData={() => loadAllData()}
                 onNotify={notify}
               />
             )}
@@ -179,7 +373,8 @@ export default function App() {
                 venues={venues}
                 currentGamer={currentGamer}
                 onJumpToVenueOnMap={handleJumpToVenueOnMap}
-                onRefreshData={loadAllData}
+                onRequireAuth={handleRequireAuth}
+                onRefreshData={() => loadAllData()}
                 onNotify={notify}
               />
             )}
@@ -189,13 +384,74 @@ export default function App() {
                 gamers={gamers}
                 currentGamer={currentGamer}
                 games={games}
-                onRefreshData={loadAllData}
+                onUpdateGpsLocation={handleUpdateGpsLocation}
+                updatingGps={updatingGps}
+                onRequireAuth={handleRequireAuth}
+                onRefreshData={() => loadAllData()}
                 onNotify={notify}
               />
             )}
+
+            {activeTab === 'admin' &&
+              (canAccessAdmin(authUser) ? (
+                <AdminConsoleView
+                  authUser={authUser}
+                  onRefreshGlobalData={async () => {
+                    const [, meRes] = await Promise.all([
+                      loadAllData(),
+                      xcoreApi.auth.me().catch(() => ({ user: null })),
+                    ]);
+                    if (meRes.user) {
+                      setAuthUser(meRes.user);
+                    }
+                  }}
+                  onNotify={notify}
+                />
+              ) : (
+                <div
+                  className="surface-card"
+                  style={{
+                    padding: '2.5rem',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.85rem',
+                  }}
+                >
+                  <ShieldAlert size={34} color="hsl(38 92% 62%)" />
+                  <h2>Khu Vực Quản Trị Backend &amp; Phân Quyền RBAC</h2>
+                  <p style={{ color: 'var(--text-secondary)', maxWidth: 520 }}>
+                    Bạn cần đăng nhập bằng tài khoản có quyền quản trị (thử nhanh tài khoản mẫu{' '}
+                    <code>@admin</code> hoặc <code>@manager</code>, mật khẩu <code>xcore123</code>).
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() =>
+                      openAuthModal(
+                        'login',
+                        'Đăng nhập bằng @admin hoặc @manager để mở Trang Quản Trị.'
+                      )
+                    }
+                  >
+                    Đăng Nhập Tài Khoản Quản Trị
+                  </button>
+                </div>
+              ))}
           </>
         )}
       </main>
+
+      <AuthModal
+        open={authModalState.open}
+        initialMode={authModalState.mode}
+        hint={authModalState.hint}
+        games={games}
+        onClose={() => setAuthModalState((prev) => ({ ...prev, open: false }))}
+        onAuthSuccess={handleAuthSuccess}
+        onNotify={notify}
+      />
 
       {toast && (
         <div

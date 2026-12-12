@@ -1180,3 +1180,249 @@ textarea {
     border-bottom-right-radius: 0;
   }
 }
+
+/* Google Maps Directions Button & Distance Pill */
+.btn-maps {
+  background: hsla(158, 72%, 44%, 0.14);
+  color: hsl(158, 78%, 68%);
+  border: 1px solid hsla(158, 72%, 48%, 0.36);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.btn-maps:hover {
+  background: hsla(158, 72%, 44%, 0.24);
+  border-color: hsla(158, 72%, 52%, 0.6);
+  color: hsl(158, 86%, 76%);
+}
+
+.distance-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  background: hsla(199, 90%, 54%, 0.15);
+  color: hsl(199, 92%, 72%);
+  border: 1px solid hsla(199, 90%, 56%, 0.35);
+}
+
+.gps-lfg-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.nav-tab.admin-tab {
+  border: 1px solid hsla(38, 92%, 55%, 0.32);
+  color: hsl(38, 92%, 72%);
+}
+
+.nav-tab.admin-tab.active {
+  background: hsla(38, 92%, 52%, 0.16);
+  border-color: hsla(38, 92%, 58%, 0.6);
+}
+
+/* Auth Modal & Immediate Location Setup */
+.auth-modal {
+  max-width: 580px;
+}
+
+.auth-hint-box {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  background: hsla(199, 90%, 50%, 0.12);
+  border: 1px solid hsla(199, 90%, 56%, 0.35);
+  color: hsl(199, 92%, 76%);
+  font-size: 0.8rem;
+}
+
+.gps-register-box,
+.quick-game-box,
+.demo-login-box {
+  padding: 0.78rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}
+
+.gps-badge-ok {
+  margin-top: 0.45rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 7px;
+  background: hsla(158, 72%, 44%, 0.14);
+  color: hsl(158, 78%, 68%);
+  font-size: 0.78rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Admin Console & Granular RBAC Matrix */
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.8rem;
+  border-radius: 999px;
+  background: hsla(199, 90%, 50%, 0.14);
+  border: 1px solid hsla(199, 90%, 56%, 0.35);
+  color: hsl(199, 92%, 74%);
+  font-size: 0.82rem;
+}
+
+.admin-layout {
+  display: grid;
+  grid-template-columns: 245px 1fr;
+  gap: 1.1rem;
+  align-items: start;
+}
+
+.admin-sidebar {
+  padding: 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  position: sticky;
+  top: 80px;
+}
+
+.admin-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.62rem 0.8rem;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+
+.admin-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.admin-nav-btn.active {
+  background: hsla(158, 72%, 44%, 0.16);
+  border-color: hsla(158, 72%, 48%, 0.42);
+  color: hsl(158, 78%, 70%);
+}
+
+.admin-main-col {
+  min-width: 0;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 0.85rem;
+}
+
+.kpi-card {
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.kpi-value {
+  font-size: 1.55rem;
+  color: hsl(158, 75%, 64%);
+  line-height: 1.2;
+}
+
+.kpi-sub {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.62rem 0.7rem;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.admin-table th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.rbac-split-layout {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+.rbac-role-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+}
+
+.rbac-role-item.active {
+  background: hsla(199, 90%, 50%, 0.14);
+  border-color: hsla(199, 90%, 56%, 0.45);
+}
+
+.rbac-matrix-table input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: hsl(158, 72%, 52%);
+  cursor: pointer;
+}
+
+@media (max-width: 960px) {
+  .admin-layout,
+  .rbac-split-layout {
+    grid-template-columns: 1fr;
+  }
+  .admin-sidebar {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .admin-nav-btn {
+    width: auto;
+  }
+}
