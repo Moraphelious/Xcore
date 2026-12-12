@@ -1,31 +1,17 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, LocateFixed, LogIn, ShieldCheck, UserPlus, X } from 'lucide-react';
-import { CITY_META, xcoreApi } from '../api/client';
-import type { AuthUser, GameCatalogItem } from '../types/xcore';
+import { getRegionMeta, xcoreApi } from '../api/client';
+import type { AdminRegion, AuthUser, GameCatalogItem } from '../types/xcore';
 
 interface AuthModalProps {
   open: boolean;
   initialMode: 'login' | 'register';
   hint?: string;
   games: GameCatalogItem[];
+  regions?: AdminRegion[];
   onClose: () => void;
   onAuthSuccess: (user: AuthUser) => Promise<void>;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
-}
-
-function detectNearestPilotCity(lat: number, lng: number): 'HN' | 'HCM' | 'DN' {
-  const cities: Array<'HN' | 'HCM' | 'DN'> = ['HN', 'HCM', 'DN'];
-  let best: 'HN' | 'HCM' | 'DN' = 'HN';
-  let minD = Infinity;
-  for (const c of cities) {
-    const [cLng, cLat] = CITY_META[c].center;
-    const d = (lat - cLat) ** 2 + (lng - cLng) ** 2;
-    if (d < minD) {
-      minD = d;
-      best = c;
-    }
-  }
-  return best;
 }
 
 export function AuthModal({
@@ -33,6 +19,7 @@ export function AuthModal({
   initialMode,
   hint,
   games,
+  regions = [],
   onClose,
   onAuthSuccess,
   onNotify,
@@ -49,7 +36,7 @@ export function AuthModal({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [cityCode, setCityCode] = useState<'HN' | 'HCM' | 'DN'>('HN');
+  const [cityCode, setCityCode] = useState<string>('HN');
   const [districtName, setDistrictName] = useState('Cầu Giấy');
   const [gpsLat, setGpsLat] = useState<number | null>(null);
   const [gpsLng, setGpsLng] = useState<number | null>(null);
@@ -108,27 +95,34 @@ export function AuthModal({
 
   const handleCaptureGpsOnRegister = () => {
     if (!navigator.geolocation) {
-      onNotify('Trình duyệt không hỗ trợ GPS, bạn có thể chọn Thành phố thủ công.', 'error');
+      onNotify('Trình duyệt không hỗ trợ GPS, hãy chọn Tỉnh/Thành phố thủ công.', 'error');
       return;
     }
     setGettingGps(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
-        const detected = detectNearestPilotCity(lat, lng);
         setGpsLat(lat);
         setGpsLng(lng);
-        setCityCode(detected);
-        setGettingGps(false);
-        onNotify(
-          `Đã lưu tọa độ GPS (${lat}, ${lng}) — tự động nhận diện khu vực ${CITY_META[detected].name}!`
-        );
+        try {
+          const resolved = await xcoreApi.resolveRegion(lat, lng);
+          if (resolved.region) {
+            setCityCode(resolved.region.code);
+            onNotify(
+              `Đã lưu tọa độ GPS (${lat}, ${lng}) — tự động nhận diện ${resolved.region.name}!`
+            );
+          }
+        } catch {
+          onNotify(`Đã lưu tọa độ GPS (${lat}, ${lng})!`);
+        } finally {
+          setGettingGps(false);
+        }
       },
       () => {
         setGettingGps(false);
         onNotify(
-          'Không lấy được GPS từ trình duyệt (hãy cấp quyền Vị trí hoặc chọn Thành phố thủ công).',
+          'Không lấy được GPS từ trình duyệt (hãy cấp quyền Vị trí hoặc chọn Tỉnh/Thành thủ công).',
           'error'
         );
       },
@@ -262,11 +256,11 @@ export function AuthModal({
               {submitting ? 'Đang đăng nhập...' : 'Đăng Nhập Ngay'}
             </button>
 
-            <div className="demo-login-box">
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                Đăng nhập nhanh tài khoản mẫu (mật khẩu chung: <code>xcore123</code>):
-              </span>
-              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.45rem' }}>
+            <details className="demo-login-box">
+              <summary style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer' }}>
+                Đăng nhập nhanh tài khoản mẫu (mật khẩu chung: <code>xcore123</code>)
+              </summary>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.55rem' }}>
                 <button
                   type="button"
                   id="btn-demo-admin"
@@ -304,7 +298,7 @@ export function AuthModal({
                   Game Thủ (@nam_bachkhoa)
                 </button>
               </div>
-            </div>
+            </details>
           </form>
         ) : (
           <form onSubmit={handleRegisterSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
@@ -376,7 +370,7 @@ export function AuthModal({
                     Thiết lập Vị trí Ngay (Tìm Kèo &amp; Quán Nét Gần Nhất)
                   </strong>
                   <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                    Set địa điểm ngay lúc tạo để bỏ qua bước chọn thủ công về sau.
+                    Tự nhận diện trong 34 Tỉnh/Thành để nạp sẵn dữ liệu bản đồ quanh bạn.
                   </p>
                 </div>
                 <button
@@ -395,31 +389,42 @@ export function AuthModal({
                 <div className="gps-badge-ok">
                   <CheckCircle2 size={14} />
                   <span>
-                    Đã ghim GPS chính xác:{' '}
+                    Đã ghim GPS:{' '}
                     <strong className="mono">
                       {gpsLat}, {gpsLng}
                     </strong>{' '}
-                    ({CITY_META[cityCode].name})
+                    ({getRegionMeta(cityCode, regions).name})
                   </span>
                 </div>
               )}
 
               <div className="form-grid-2" style={{ marginTop: '0.45rem' }}>
                 <div className="form-field">
-                  <label htmlFor="auth-reg-city">Thành phố thí điểm</label>
+                  <label htmlFor="auth-reg-city">Tỉnh / Thành phố (34 ĐVHC)</label>
                   <select
                     id="auth-reg-city"
                     className="select-control"
                     value={cityCode}
-                    onChange={(e) => setCityCode(e.target.value as 'HN' | 'HCM' | 'DN')}
+                    onChange={(e) => setCityCode(e.target.value)}
                   >
-                    <option value="HN">Hà Nội</option>
-                    <option value="HCM">TP.HCM</option>
-                    <option value="DN">Đà Nẵng</option>
+                    {regions.length > 0 ? (
+                      regions.map((r) => (
+                        <option key={r.code} value={r.code}>
+                          {r.name}
+                          {r.has_curated_pack ? ' ★' : ''}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="HN">TP. Hà Nội</option>
+                        <option value="HCM">TP. Hồ Chí Minh</option>
+                        <option value="DN">TP. Đà Nẵng</option>
+                      </>
+                    )}
                   </select>
                 </div>
                 <div className="form-field">
-                  <label htmlFor="auth-reg-district">Quận / Huyện khu vực</label>
+                  <label htmlFor="auth-reg-district">Phường / Quận / Khu vực</label>
                   <input
                     id="auth-reg-district"
                     className="input-control"

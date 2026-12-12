@@ -1,4 +1,4 @@
-export type CityCode = 'ALL' | 'HN' | 'HCM' | 'DN';
+export type CityCode = string;
 
 export type VerificationStatus =
   | 'official_partner'
@@ -15,6 +15,22 @@ export type AccountVerificationTier =
   | 'otp_verified'
   | 'screenshot_checked'
   | 'self_declared';
+
+export interface AdminRegion {
+  code: string;
+  name: string;
+  short_name: string;
+  region_type: 'municipality' | 'province';
+  center_lat: number;
+  center_lng: number;
+  min_lng: number;
+  min_lat: number;
+  max_lng: number;
+  max_lat: number;
+  default_zoom: number;
+  has_curated_pack: boolean;
+  venue_count?: number;
+}
 
 export interface GameCatalogItem {
   slug: string;
@@ -50,7 +66,8 @@ export interface GamerProfile {
   display_name: string;
   avatar_initials: string;
   avatar_tone: string;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
+  region_name?: string;
   district_name: string;
   bio: string;
   play_schedule: string;
@@ -104,18 +121,16 @@ export interface VerificationRules {
   MAX_GPS_RADIUS_METERS: number;
 }
 
-export interface CyberVenue {
+export interface CyberVenuePin {
   id: string;
   slug: string;
   name: string;
   venue_scale: VenueScale;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
   district_name: string;
-  ward_name: string;
+  area_alias?: string;
   street_address: string;
   alley_access_type: AlleyAccessType;
-  alley_landmark_note: string;
-  parking_note: string;
   lat: number;
   lng: number;
   user_distance_meters: number | null;
@@ -123,16 +138,23 @@ export interface CyberVenue {
   min_price_vnd: number;
   max_price_vnd: number;
   night_combo_vnd: number | null;
-  billing_software: string;
   is_24h: boolean;
   has_mobile_wifi_lounge: boolean;
-  amenities: string[];
-  supported_games: string[];
-  cover_image_url: string;
   verification_status: VerificationStatus;
   trust_score: number;
   verified_voter_count: number;
   gps_checkin_count: number;
+  updated_at?: string;
+}
+
+export interface CyberVenue extends CyberVenuePin {
+  ward_name: string;
+  alley_landmark_note: string;
+  parking_note: string;
+  billing_software: string;
+  amenities: string[];
+  supported_games: string[];
+  cover_image_url: string;
   flag_count: number;
   submitter_username: string | null;
   submitter_display_name: string | null;
@@ -161,7 +183,7 @@ export interface LfgParty {
   game_short_name: string;
   game_platform: 'PC' | 'MOBILE' | 'CROSS';
   mode_label: string;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
   is_offline_lan: boolean;
   venue_id: string | null;
   venue_name: string | null;
@@ -236,7 +258,8 @@ export interface AuthUser {
   display_name: string;
   avatar_initials: string;
   avatar_tone: string;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
+  region_name?: string;
   district_name: string;
   bio: string;
   play_schedule: string;
@@ -295,6 +318,9 @@ export interface AdminOverview {
   posts_total: number;
   posts_hidden: number;
   roles_total: number;
+  errors_open?: number;
+  errors_fatal_open?: number;
+  audit_logs_24h?: number;
 }
 
 export interface AdminUserItem {
@@ -304,7 +330,7 @@ export interface AdminUserItem {
   display_name: string;
   avatar_initials: string;
   avatar_tone: string;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
   district_name: string;
   trust_weight: number;
   karma_score: number;
@@ -322,7 +348,7 @@ export interface AdminVenueItem {
   slug: string;
   name: string;
   venue_scale: VenueScale;
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
   district_name: string;
   street_address: string;
   min_price_vnd: number;
@@ -346,7 +372,7 @@ export interface AdminLfgItem {
   game_slug: string;
   game_short_name: string;
   game_platform: 'PC' | 'MOBILE' | 'CROSS';
-  city_code: 'HN' | 'HCM' | 'DN';
+  city_code: string;
   is_offline_lan: boolean;
   max_slots: number;
   status: 'open' | 'full' | 'closed';
@@ -369,4 +395,46 @@ export interface AdminPostItem {
   author_display_name: string;
   game_short_name: string | null;
   venue_name: string | null;
+}
+
+export interface SystemErrorLog {
+  id: string;
+  fingerprint: string;
+  source: 'frontend' | 'backend' | 'database' | 'user_report';
+  severity: 'fatal' | 'error' | 'warn';
+  error_code: string;
+  message: string;
+  stack_trace: string | null;
+  route_or_url: string | null;
+  http_status: number | null;
+  request_id: string | null;
+  user_id: string | null;
+  reporter_username: string | null;
+  device_info: Record<string, unknown>;
+  occurrence_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  status: 'open' | 'investigating' | 'resolved' | 'ignored';
+  resolution_note: string;
+}
+
+export interface ErrorLogSummary {
+  open_count: number;
+  fatal_open_count: number;
+  user_report_open_count: number;
+  total_occurrences: number;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_user_id: string | null;
+  actor_username: string;
+  action: string;
+  feature_code: string;
+  target_id: string | null;
+  target_label: string | null;
+  before_snapshot: Record<string, unknown> | null;
+  after_snapshot: Record<string, unknown> | null;
+  request_id: string | null;
+  created_at: string;
 }

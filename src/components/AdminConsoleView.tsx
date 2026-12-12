@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
+  Bug,
   Eye,
   EyeOff,
   Gamepad2,
@@ -10,8 +10,6 @@ import {
   MapPin,
   MessageSquareWarning,
   Plus,
-  Save,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   Unlock,
@@ -31,8 +29,17 @@ import type {
   RoleFeaturePermission,
 } from '../types/xcore';
 import { PlatformBadge, VenueVerificationBadge } from './VerifiedBadge';
+import { AdminObservabilityTab } from './admin/AdminObservabilityTab';
+import { AdminRbacTab } from './admin/AdminRbacTab';
 
-type AdminSubTab = 'overview' | 'games' | 'venues' | 'moderation' | 'users' | 'rbac';
+type AdminSubTab =
+  | 'overview'
+  | 'games'
+  | 'venues'
+  | 'moderation'
+  | 'users'
+  | 'rbac'
+  | 'observability';
 
 interface AdminConsoleViewProps {
   authUser: AuthUser | null;
@@ -71,6 +78,8 @@ export function AdminConsoleView({
   const canRbacCreate = hasFeaturePermission(authUser, 'roles_permissions', 'create');
   const canRbacUpdate = hasFeaturePermission(authUser, 'roles_permissions', 'update');
   const canRbacDelete = hasFeaturePermission(authUser, 'roles_permissions', 'delete');
+
+  const canErrorRead = hasFeaturePermission(authUser, 'system_errors', 'read');
 
   const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [loading, setLoading] = useState(true);
@@ -396,22 +405,6 @@ export function AdminConsoleView({
     }));
   };
 
-  const toggleMatrixRowAll = (featureCode: string) => {
-    if (!canRbacUpdate) return;
-    const curr = draftMatrix[featureCode];
-    const allTrue =
-      curr?.can_create && curr?.can_read && curr?.can_update && curr?.can_delete;
-    setDraftMatrix((prev) => ({
-      ...prev,
-      [featureCode]: {
-        can_create: !allTrue,
-        can_read: !allTrue,
-        can_update: !allTrue,
-        can_delete: !allTrue,
-      },
-    }));
-  };
-
   const handleSaveRbacMatrix = async () => {
     if (!selectedRoleId) return;
     setSavingRbac(true);
@@ -454,11 +447,11 @@ export function AdminConsoleView({
     }
   };
 
-  const handleDeleteRole = async (role: RbacRole) => {
+  const handleDeleteRoleById = async (roleId: string, roleName: string) => {
     try {
-      await xcoreApi.admin.deleteRole(role.id);
+      await xcoreApi.admin.deleteRole(roleId);
       setSelectedRoleId('');
-      onNotify(`Đã xóa vai trò "${role.name}".`);
+      onNotify(`Đã xóa vai trò "${roleName}".`);
       await loadAdminData();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể xóa vai trò.', 'error');
@@ -471,8 +464,8 @@ export function AdminConsoleView({
         <div>
           <h1 id="admin-heading">Trung Tâm Quản Trị Backend &amp; Phân Quyền RBAC</h1>
           <p className="page-lead">
-            Kiểm soát toàn bộ danh mục Game, địa điểm CyberMap, nội dung LFG/Bảng tin, tài khoản thành viên và ma trận phân quyền{' '}
-            <strong>Create / Read / Update / Delete</strong> theo từng chức năng.
+            Kiểm soát toàn bộ danh mục Game, địa điểm CyberMap, nội dung LFG/Bảng tin, tài khoản thành viên, ma trận CRUD và{' '}
+            <strong>Error Tracker + Audit Log</strong>.
           </p>
         </div>
 
@@ -558,6 +551,23 @@ export function AdminConsoleView({
               Phân Quyền CRUD ({roles.length})
             </button>
           )}
+
+          {canErrorRead && (
+            <button
+              type="button"
+              id="admin-tab-observability"
+              className={`admin-nav-btn ${subTab === 'observability' ? 'active' : ''}`}
+              onClick={() => setSubTab('observability')}
+            >
+              <Bug size={16} />
+              Lỗi &amp; Audit Log
+              {Number(overview?.errors_open || 0) > 0 && (
+                <span className="nav-count" style={{ marginLeft: 'auto', background: 'hsla(356,78%,58%,0.22)', color: 'hsl(356 85% 70%)' }}>
+                  {overview?.errors_open}
+                </span>
+              )}
+            </button>
+          )}
         </aside>
 
         {/* Admin Main Panel */}
@@ -598,6 +608,25 @@ export function AdminConsoleView({
                       </strong>
                       <span className="kpi-sub">
                         {overview.lfg_open} kèo mở · {overview.posts_hidden} bài đang ẩn
+                      </span>
+                    </div>
+                    <div className="surface-card kpi-card">
+                      <span className="kpi-label">Lỗi Mở &amp; Audit Log (24h)</span>
+                      <strong
+                        className="kpi-value"
+                        style={{
+                          color:
+                            Number(overview.errors_fatal_open || 0) > 0
+                              ? 'hsl(356 85% 66%)'
+                              : Number(overview.errors_open || 0) > 0
+                                ? 'hsl(38 92% 65%)'
+                                : 'hsl(158 75% 64%)',
+                        }}
+                      >
+                        {overview.errors_open ?? 0} / {overview.audit_logs_24h ?? 0}
+                      </strong>
+                      <span className="kpi-sub">
+                        {overview.errors_fatal_open ?? 0} lỗi Fatal · Nhật ký kiểm toán
                       </span>
                     </div>
                   </div>
@@ -1223,205 +1252,30 @@ export function AdminConsoleView({
 
               {/* 6. GRANULAR RBAC PER-FEATURE CRUD MATRIX */}
               {subTab === 'rbac' && canRbacRead && (
-                <div className="rbac-split-layout">
-                  {/* Roles list + Create new role */}
-                  <div className="surface-card" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                    <h2 style={{ fontSize: '0.96rem' }}>Danh Sách Vai Trò ({roles.length})</h2>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                      {roles.map((r) => (
-                        <div
-                          key={r.id}
-                          className={`rbac-role-item ${selectedRoleId === r.id ? 'active' : ''}`}
-                          onClick={() => setSelectedRoleId(r.id)}
-                        >
-                          <div>
-                            <strong style={{ fontSize: '0.86rem' }}>{r.name}</strong>
-                            <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {r.code} · {r.user_count} tài khoản
-                            </div>
-                          </div>
-                          {canRbacDelete && !r.is_system && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteRole(r);
-                              }}
-                              title="Xóa vai trò tùy chỉnh"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                <AdminRbacTab
+                  roles={roles}
+                  features={features}
+                  selectedRoleId={selectedRoleId}
+                  onSelectRole={setSelectedRoleId}
+                  draftMatrix={draftMatrix}
+                  onTogglePerm={toggleMatrixCell}
+                  onSaveMatrix={() => void handleSaveRbacMatrix()}
+                  savingRbac={savingRbac}
+                  canRbacCreate={canRbacCreate}
+                  canRbacUpdate={canRbacUpdate}
+                  canRbacDelete={canRbacDelete}
+                  newRoleName={newRoleName}
+                  onChangeNewRoleName={setNewRoleName}
+                  newRoleDesc={newRoleDesc}
+                  onChangeNewRoleDesc={setNewRoleDesc}
+                  onCreateRole={(e) => void handleCreateRole(e)}
+                  onDeleteRole={(id, name) => void handleDeleteRoleById(id, name)}
+                />
+              )}
 
-                    {canRbacCreate && (
-                      <form
-                        onSubmit={handleCreateRole}
-                        style={{
-                          borderTop: '1px solid var(--border-subtle)',
-                          paddingTop: '0.75rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.5rem',
-                        }}
-                      >
-                        <strong style={{ fontSize: '0.82rem' }}>Tạo Vai Trò Mới</strong>
-                        <input
-                          id="rbac-new-role-name"
-                          required
-                          className="input-control"
-                          placeholder="VD: Kiểm Duyệt Viên Quán Nét"
-                          value={newRoleName}
-                          onChange={(e) => setNewRoleName(e.target.value)}
-                        />
-                        <input
-                          className="input-control"
-                          placeholder="Mô tả ngắn quyền hạn..."
-                          value={newRoleDesc}
-                          onChange={(e) => setNewRoleDesc(e.target.value)}
-                        />
-                        <button type="submit" id="btn-rbac-create-role" className="btn btn-secondary btn-sm">
-                          <Plus size={14} />
-                          Tạo Vai Trò
-                        </button>
-                      </form>
-                    )}
-                  </div>
-
-                  {/* CRUD Matrix Table per Named Feature */}
-                  <div className="surface-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '0.6rem',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div>
-                        <h2 style={{ fontSize: '1rem' }}>
-                          Ma Trận Phân Quyền CRUD: {selectedRoleObj?.name || '...'}
-                        </h2>
-                        <p style={{ fontSize: '0.79rem', color: 'var(--text-secondary)' }}>
-                          {selectedRoleObj?.description ||
-                            'Tích chọn Create / Read / Update / Delete cho từng tên chức năng.'}
-                        </p>
-                      </div>
-
-                      {canRbacUpdate && selectedRoleObj && (
-                        <button
-                          type="button"
-                          id="btn-save-rbac-matrix"
-                          className="btn btn-primary btn-sm"
-                          disabled={savingRbac}
-                          onClick={handleSaveRbacMatrix}
-                        >
-                          <Save size={14} />
-                          {savingRbac ? 'Đang lưu...' : 'Lưu Phân Quyền'}
-                        </button>
-                      )}
-                    </div>
-
-                    {selectedRoleObj?.code === 'super_admin' && (
-                      <div className="auth-hint-box">
-                        <ShieldAlert size={15} />
-                        <span>
-                          Super Admin luôn giữ quyền quản lý RBAC để tránh tự khóa quyền quản trị hệ thống.
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="admin-table-wrap">
-                      <table className="admin-table rbac-matrix-table">
-                        <thead>
-                          <tr>
-                            <th>Tên Chức Năng / Nhóm</th>
-                            <th style={{ textAlign: 'center' }}>Create (Tạo)</th>
-                            <th style={{ textAlign: 'center' }}>Read (Xem)</th>
-                            <th style={{ textAlign: 'center' }}>Update (Sửa)</th>
-                            <th style={{ textAlign: 'center' }}>Delete (Xóa)</th>
-                            <th style={{ textAlign: 'center' }}>Tất cả</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {features.map((f) => {
-                            const row = draftMatrix[f.code] || {
-                              can_create: false,
-                              can_read: false,
-                              can_update: false,
-                              can_delete: false,
-                            };
-                            const allChecked =
-                              row.can_create && row.can_read && row.can_update && row.can_delete;
-                            return (
-                              <tr key={f.code}>
-                                <td>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                                    <span className="meta-chip">{f.module_group}</span>
-                                    <strong>{f.name}</strong>
-                                  </div>
-                                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                    <span className="mono">{f.code}</span> — {f.description}
-                                  </div>
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Create ${f.name}`}
-                                    disabled={!canRbacUpdate}
-                                    checked={row.can_create}
-                                    onChange={() => toggleMatrixCell(f.code, 'can_create')}
-                                  />
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Read ${f.name}`}
-                                    disabled={!canRbacUpdate}
-                                    checked={row.can_read}
-                                    onChange={() => toggleMatrixCell(f.code, 'can_read')}
-                                  />
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Update ${f.name}`}
-                                    disabled={!canRbacUpdate}
-                                    checked={row.can_update}
-                                    onChange={() => toggleMatrixCell(f.code, 'can_update')}
-                                  />
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Delete ${f.name}`}
-                                    disabled={!canRbacUpdate}
-                                    checked={row.can_delete}
-                                    onChange={() => toggleMatrixCell(f.code, 'can_delete')}
-                                  />
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm"
-                                    disabled={!canRbacUpdate}
-                                    onClick={() => toggleMatrixRowAll(f.code)}
-                                  >
-                                    <CheckCircle2 size={14} color={allChecked ? 'hsl(158 72% 58%)' : 'currentColor'} />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
+              {/* 7. INTERNAL ERROR TRACKER & ADMIN AUDIT LOG */}
+              {subTab === 'observability' && canErrorRead && (
+                <AdminObservabilityTab authUser={authUser} onNotify={onNotify} />
               )}
             </>
           )}

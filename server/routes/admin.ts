@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { requireAnyAdminPermission, requirePermission } from '../middleware/auth.js';
+import { recordAuditLog } from '../utils/errorTracker.js';
 
 export const adminRouter = Router();
 
@@ -48,7 +49,10 @@ adminRouter.get('/overview', requireAnyAdminPermission, async (_req, res) => {
         (SELECT COUNT(*)::int FROM lfg_parties WHERE status = 'open') AS lfg_open,
         (SELECT COUNT(*)::int FROM social_posts) AS posts_total,
         (SELECT COUNT(*)::int FROM social_posts WHERE COALESCE(is_hidden, FALSE) = TRUE) AS posts_hidden,
-        (SELECT COUNT(*)::int FROM roles) AS roles_total
+        (SELECT COUNT(*)::int FROM roles) AS roles_total,
+        (SELECT COUNT(*)::int FROM system_error_logs WHERE status IN ('open', 'investigating')) AS errors_open,
+        (SELECT COUNT(*)::int FROM system_error_logs WHERE status IN ('open', 'investigating') AND severity = 'fatal') AS errors_fatal_open,
+        (SELECT COUNT(*)::int FROM admin_audit_logs WHERE created_at >= NOW() - INTERVAL '24 hours') AS audit_logs_24h
     `);
     res.json({ overview: statsRes.rows[0] });
   } catch (err) {
@@ -127,6 +131,17 @@ adminRouter.post('/games', requirePermission('game_catalog', 'create'), async (r
       ]
     );
 
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'CREATE_GAME',
+      featureCode: 'game_catalog',
+      targetId: cleanSlug,
+      targetLabel: cleanName.slice(0, 80),
+      afterSnapshot: insertRes.rows[0],
+      requestId: req.requestId,
+    });
+
     res.status(201).json({ game: insertRes.rows[0] });
   } catch (err) {
     console.error('Error creating game:', err);
@@ -182,6 +197,17 @@ adminRouter.put('/games/:slug', requirePermission('game_catalog', 'update'), asy
       return;
     }
 
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'UPDATE_GAME',
+      featureCode: 'game_catalog',
+      targetId: slug,
+      targetLabel: updateRes.rows[0].name,
+      afterSnapshot: updateRes.rows[0],
+      requestId: req.requestId,
+    });
+
     res.json({ game: updateRes.rows[0] });
   } catch (err) {
     console.error('Error updating game:', err);
@@ -192,13 +218,22 @@ adminRouter.put('/games/:slug', requirePermission('game_catalog', 'update'), asy
 adminRouter.delete('/games/:slug', requirePermission('game_catalog', 'delete'), async (req, res) => {
   try {
     const slug = String(req.params.slug);
-    const delRes = await pool.query(`DELETE FROM game_catalog WHERE slug = $1 RETURNING slug`, [
+    const delRes = await pool.query(`DELETE FROM game_catalog WHERE slug = $1 RETURNING slug, name`, [
       slug,
     ]);
     if (delRes.rowCount === 0) {
       res.status(404).json({ error: 'Không tìm thấy tựa game cần xóa.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_GAME',
+      featureCode: 'game_catalog',
+      targetId: slug,
+      targetLabel: delRes.rows[0].name,
+      requestId: req.requestId,
+    });
     res.json({ deleted: true, slug });
   } catch (err) {
     console.error('Error deleting game:', err);
@@ -256,7 +291,8 @@ adminRouter.put('/venues/:id', requirePermission('cyber_venues', 'update'), asyn
            district_name = COALESCE($7, district_name),
            is_24h = COALESCE($8, is_24h),
            has_mobile_wifi_lounge = COALESCE($9, has_mobile_wifi_lounge),
-           venue_scale = COALESCE($10, venue_scale)
+           venue_scale = COALESCE($10, venue_scale),
+           updated_at = NOW()
        WHERE id = $1
        RETURNING id, name, min_price_vnd, max_price_vnd, verification_status`,
       [
@@ -277,6 +313,18 @@ adminRouter.put('/venues/:id', requirePermission('cyber_venues', 'update'), asyn
       res.status(404).json({ error: 'Không tìm thấy quán nét.' });
       return;
     }
+
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'UPDATE_VENUE',
+      featureCode: 'cyber_venues',
+      targetId: venueId,
+      targetLabel: result.rows[0].name,
+      afterSnapshot: result.rows[0],
+      requestId: req.requestId,
+    });
+
     res.json({ venue: result.rows[0] });
   } catch (err) {
     console.error('Error updating venue:', err);
@@ -302,6 +350,15 @@ adminRouter.patch(
         return;
       }
 
+      const prevRes = await pool.query(
+        `SELECT name, verification_status FROM cyber_venues WHERE id = $1 LIMIT 1`,
+        [venueId]
+      );
+      if (prevRes.rowCount === 0) {
+        res.status(404).json({ error: 'Không tìm thấy quán nét.' });
+        return;
+      }
+
       const isPromoted =
         verificationStatus === 'official_partner' ||
         verificationStatus === 'community_verified';
@@ -309,16 +366,25 @@ adminRouter.patch(
       const result = await pool.query(
         `UPDATE cyber_venues
          SET verification_status = $2::varchar,
+             updated_at = NOW(),
              verified_at = CASE WHEN $3 THEN COALESCE(verified_at, NOW()) ELSE NULL END
          WHERE id = $1
          RETURNING id, name, verification_status, verified_at`,
         [venueId, verificationStatus, isPromoted]
       );
 
-      if (result.rowCount === 0) {
-        res.status(404).json({ error: 'Không tìm thấy quán nét.' });
-        return;
-      }
+      await recordAuditLog({
+        actorUserId: req.authUser?.id,
+        actorUsername: req.authUser?.username,
+        action: 'UPDATE_VENUE_VERIFICATION',
+        featureCode: 'venue_verification',
+        targetId: venueId,
+        targetLabel: result.rows[0].name,
+        beforeSnapshot: { verification_status: prevRes.rows[0].verification_status },
+        afterSnapshot: { verification_status: verificationStatus },
+        requestId: req.requestId,
+      });
+
       res.json({ venue: result.rows[0] });
     } catch (err) {
       console.error('Error updating venue status:', err);
@@ -331,13 +397,22 @@ adminRouter.delete('/venues/:id', requirePermission('cyber_venues', 'delete'), a
   try {
     const venueId = String(req.params.id);
     const result = await pool.query(
-      `DELETE FROM cyber_venues WHERE id = $1 RETURNING id`,
+      `DELETE FROM cyber_venues WHERE id = $1 RETURNING id, name`,
       [venueId]
     );
     if (result.rowCount === 0) {
       res.status(404).json({ error: 'Không tìm thấy quán nét để xóa.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_VENUE',
+      featureCode: 'cyber_venues',
+      targetId: venueId,
+      targetLabel: result.rows[0].name,
+      requestId: req.requestId,
+    });
     res.json({ deleted: true, id: venueId });
   } catch (err) {
     console.error('Error deleting venue:', err);
@@ -378,13 +453,23 @@ adminRouter.patch('/lfg/:id/status', requirePermission('lfg_parties', 'update'),
       return;
     }
     const result = await pool.query(
-      `UPDATE lfg_parties SET status = $2 WHERE id = $1 RETURNING id, status`,
+      `UPDATE lfg_parties SET status = $2 WHERE id = $1 RETURNING id, title, status`,
       [partyId, status]
     );
     if (result.rowCount === 0) {
       res.status(404).json({ error: 'Không tìm thấy phòng LFG.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'UPDATE_LFG_STATUS',
+      featureCode: 'lfg_parties',
+      targetId: partyId,
+      targetLabel: result.rows[0].title,
+      afterSnapshot: { status },
+      requestId: req.requestId,
+    });
     res.json({ party: result.rows[0] });
   } catch (err) {
     console.error('Error updating LFG status:', err);
@@ -395,13 +480,22 @@ adminRouter.patch('/lfg/:id/status', requirePermission('lfg_parties', 'update'),
 adminRouter.delete('/lfg/:id', requirePermission('lfg_parties', 'delete'), async (req, res) => {
   try {
     const partyId = String(req.params.id);
-    const result = await pool.query(`DELETE FROM lfg_parties WHERE id = $1 RETURNING id`, [
+    const result = await pool.query(`DELETE FROM lfg_parties WHERE id = $1 RETURNING id, title`, [
       partyId,
     ]);
     if (result.rowCount === 0) {
       res.status(404).json({ error: 'Không tìm thấy phòng LFG.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_LFG_PARTY',
+      featureCode: 'lfg_parties',
+      targetId: partyId,
+      targetLabel: result.rows[0].title,
+      requestId: req.requestId,
+    });
     res.json({ deleted: true, id: partyId });
   } catch (err) {
     console.error('Error deleting LFG party:', err);
@@ -447,6 +541,15 @@ adminRouter.patch('/posts/:id', requirePermission('social_posts', 'update'), asy
       res.status(404).json({ error: 'Không tìm thấy bài viết.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: result.rows[0].is_hidden ? 'HIDE_SOCIAL_POST' : 'UNHIDE_SOCIAL_POST',
+      featureCode: 'social_posts',
+      targetId: postId,
+      afterSnapshot: { is_hidden: result.rows[0].is_hidden },
+      requestId: req.requestId,
+    });
     res.json({ post: result.rows[0] });
   } catch (err) {
     console.error('Error toggling post visibility:', err);
@@ -464,6 +567,14 @@ adminRouter.delete('/posts/:id', requirePermission('social_posts', 'delete'), as
       res.status(404).json({ error: 'Không tìm thấy bài viết.' });
       return;
     }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_SOCIAL_POST',
+      featureCode: 'social_posts',
+      targetId: postId,
+      requestId: req.requestId,
+    });
     res.json({ deleted: true, id: postId });
   } catch (err) {
     console.error('Error deleting post:', err);
@@ -515,6 +626,16 @@ adminRouter.patch('/users/:id', requirePermission('users_accounts', 'update'), a
       }
     }
 
+    const prevRes = await pool.query(
+      `SELECT username, role_id, is_active, trust_weight::float8 AS trust_weight, scout_title
+       FROM users WHERE id = $1 LIMIT 1`,
+      [targetUserId]
+    );
+    if (prevRes.rowCount === 0) {
+      res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      return;
+    }
+
     const cleanTrust =
       trustWeight !== undefined && trustWeight !== ''
         ? Math.max(0.1, Math.min(5.0, Number(trustWeight)))
@@ -537,10 +658,18 @@ adminRouter.patch('/users/:id', requirePermission('users_accounts', 'update'), a
       ]
     );
 
-    if (updateRes.rowCount === 0) {
-      res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
-      return;
-    }
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'UPDATE_USER_ACCOUNT',
+      featureCode: 'users_accounts',
+      targetId: targetUserId,
+      targetLabel: `@${updateRes.rows[0].username}`,
+      beforeSnapshot: prevRes.rows[0],
+      afterSnapshot: updateRes.rows[0],
+      requestId: req.requestId,
+    });
+
     res.json({ user: updateRes.rows[0] });
   } catch (err) {
     console.error('Error updating user:', err);
@@ -556,13 +685,24 @@ adminRouter.delete('/users/:id', requirePermission('users_accounts', 'delete'), 
       return;
     }
 
-    const delRes = await pool.query(`DELETE FROM users WHERE id = $1 RETURNING id`, [
+    const delRes = await pool.query(`DELETE FROM users WHERE id = $1 RETURNING id, username`, [
       targetUserId,
     ]);
     if (delRes.rowCount === 0) {
       res.status(404).json({ error: 'Không tìm thấy tài khoản cần xóa.' });
       return;
     }
+
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_USER_ACCOUNT',
+      featureCode: 'users_accounts',
+      targetId: targetUserId,
+      targetLabel: `@${delRes.rows[0].username}`,
+      requestId: req.requestId,
+    });
+
     res.json({ deleted: true, id: targetUserId });
   } catch (err) {
     console.error('Error deleting user:', err);
@@ -642,6 +782,18 @@ adminRouter.post('/rbac/roles', requirePermission('roles_permissions', 'create')
     );
 
     await client.query('COMMIT');
+
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'CREATE_RBAC_ROLE',
+      featureCode: 'roles_permissions',
+      targetId: role.id,
+      targetLabel: role.name,
+      afterSnapshot: { code: role.code, name: role.name },
+      requestId: req.requestId,
+    });
+
     res.status(201).json({ role: { ...role, user_count: 0 } });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -674,7 +826,7 @@ adminRouter.put(
         return;
       }
 
-      const roleRes = await client.query(`SELECT id, code FROM roles WHERE id = $1`, [roleId]);
+      const roleRes = await client.query(`SELECT id, code, name FROM roles WHERE id = $1`, [roleId]);
       if (roleRes.rowCount === 0) {
         res.status(404).json({ error: 'Không tìm thấy vai trò.' });
         return;
@@ -711,6 +863,18 @@ adminRouter.put(
       }
 
       await client.query('COMMIT');
+
+      await recordAuditLog({
+        actorUserId: req.authUser?.id,
+        actorUsername: req.authUser?.username,
+        action: 'UPDATE_RBAC_MATRIX',
+        featureCode: 'roles_permissions',
+        targetId: roleId,
+        targetLabel: roleRes.rows[0].name,
+        afterSnapshot: { updated_features_count: permissions.length },
+        requestId: req.requestId,
+      });
+
       res.json({ ok: true });
     } catch (err) {
       await client.query('ROLLBACK');
@@ -749,6 +913,16 @@ adminRouter.delete(
       await client.query(`DELETE FROM roles WHERE id = $1::uuid`, [roleId]);
       await client.query('COMMIT');
 
+      await recordAuditLog({
+        actorUserId: req.authUser?.id,
+        actorUsername: req.authUser?.username,
+        action: 'DELETE_RBAC_ROLE',
+        featureCode: 'roles_permissions',
+        targetId: roleId,
+        targetLabel: roleRes.rows[0].name,
+        requestId: req.requestId,
+      });
+
       res.json({ deleted: true, id: roleId });
     } catch (err) {
       await client.query('ROLLBACK');
@@ -759,3 +933,178 @@ adminRouter.delete(
     }
   }
 );
+
+// 8. Internal Error Tracker & Admin Audit Log (system_errors)
+adminRouter.get('/errors', requirePermission('system_errors', 'read'), async (req, res) => {
+  try {
+    const { status, source, severity, search } = req.query;
+    const params: unknown[] = [];
+    const conds: string[] = [];
+
+    if (status && status !== 'ALL') {
+      params.push(String(status));
+      conds.push(`el.status = $${params.length}`);
+    }
+    if (source && source !== 'ALL') {
+      params.push(String(source));
+      conds.push(`el.source = $${params.length}`);
+    }
+    if (severity && severity !== 'ALL') {
+      params.push(String(severity));
+      conds.push(`el.severity = $${params.length}`);
+    }
+    if (search && String(search).trim()) {
+      params.push(`%${String(search).trim()}%`);
+      conds.push(
+        `(el.message ILIKE $${params.length} OR el.error_code ILIKE $${params.length} OR COALESCE(el.request_id, '') ILIKE $${params.length} OR COALESCE(el.route_or_url, '') ILIKE $${params.length})`
+      );
+    }
+
+    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+    const [errorsRes, summaryRes] = await Promise.all([
+      pool.query(
+        `SELECT
+          el.*,
+          u.username AS reporter_username
+        FROM system_error_logs el
+        LEFT JOIN users u ON u.id = el.user_id
+        ${where}
+        ORDER BY el.last_seen_at DESC
+        LIMIT 100`,
+        params
+      ),
+      pool.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE status IN ('open', 'investigating'))::int AS open_count,
+          COUNT(*) FILTER (WHERE status IN ('open', 'investigating') AND severity = 'fatal')::int AS fatal_open_count,
+          COUNT(*) FILTER (WHERE source = 'user_report' AND status IN ('open', 'investigating'))::int AS user_report_open_count,
+          COALESCE(SUM(occurrence_count), 0)::int AS total_occurrences
+        FROM system_error_logs
+      `),
+    ]);
+
+    res.json({
+      errors: errorsRes.rows,
+      summary: summaryRes.rows[0],
+    });
+  } catch (err) {
+    console.error('Error listing system error logs:', err);
+    res.status(500).json({ error: 'Không tải được danh sách lỗi hệ thống.' });
+  }
+});
+
+adminRouter.patch('/errors/:id', requirePermission('system_errors', 'update'), async (req, res) => {
+  try {
+    const errorId = String(req.params.id);
+    const { status, resolutionNote } = req.body;
+    const validStatuses = ['open', 'investigating', 'resolved', 'ignored'];
+    if (status && !validStatuses.includes(status)) {
+      res.status(400).json({ error: 'Trạng thái xử lý lỗi không hợp lệ.' });
+      return;
+    }
+
+    const prevRes = await pool.query(
+      `SELECT id, error_code, status FROM system_error_logs WHERE id = $1::uuid LIMIT 1`,
+      [errorId]
+    );
+    if (prevRes.rowCount === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bản ghi lỗi.' });
+      return;
+    }
+
+    const result = await pool.query(
+      `UPDATE system_error_logs
+       SET status = COALESCE($2::varchar, status),
+           resolution_note = COALESCE($3::text, resolution_note)
+       WHERE id = $1::uuid
+       RETURNING *`,
+      [
+        errorId,
+        status ? String(status) : null,
+        resolutionNote !== undefined ? String(resolutionNote).trim().slice(0, 600) : null,
+      ]
+    );
+
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'TRIAGE_SYSTEM_ERROR',
+      featureCode: 'system_errors',
+      targetId: errorId,
+      targetLabel: prevRes.rows[0].error_code,
+      beforeSnapshot: { status: prevRes.rows[0].status },
+      afterSnapshot: {
+        status: result.rows[0].status,
+        resolution_note: result.rows[0].resolution_note,
+      },
+      requestId: req.requestId,
+    });
+
+    res.json({ errorLog: result.rows[0] });
+  } catch (err) {
+    console.error('Error updating error log:', err);
+    res.status(500).json({ error: 'Không thể cập nhật trạng thái xử lý lỗi.' });
+  }
+});
+
+adminRouter.delete('/errors/:id', requirePermission('system_errors', 'delete'), async (req, res) => {
+  try {
+    const errorId = String(req.params.id);
+    const result = await pool.query(
+      `DELETE FROM system_error_logs WHERE id = $1::uuid RETURNING id, error_code`,
+      [errorId]
+    );
+    if (result.rowCount === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bản ghi lỗi cần xóa.' });
+      return;
+    }
+
+    await recordAuditLog({
+      actorUserId: req.authUser?.id,
+      actorUsername: req.authUser?.username,
+      action: 'DELETE_SYSTEM_ERROR',
+      featureCode: 'system_errors',
+      targetId: errorId,
+      targetLabel: result.rows[0].error_code,
+      requestId: req.requestId,
+    });
+
+    res.json({ deleted: true, id: errorId });
+  } catch (err) {
+    console.error('Error deleting error log:', err);
+    res.status(500).json({ error: 'Không thể xóa bản ghi lỗi.' });
+  }
+});
+
+adminRouter.get('/audit-logs', requirePermission('system_errors', 'read'), async (req, res) => {
+  try {
+    const { featureCode, actor } = req.query;
+    const params: unknown[] = [];
+    const conds: string[] = [];
+
+    if (featureCode && featureCode !== 'ALL') {
+      params.push(String(featureCode));
+      conds.push(`feature_code = $${params.length}`);
+    }
+    if (actor && String(actor).trim()) {
+      params.push(`%${String(actor).trim()}%`);
+      conds.push(`actor_username ILIKE $${params.length}`);
+    }
+
+    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+    const result = await pool.query(
+      `SELECT *
+       FROM admin_audit_logs
+       ${where}
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      params
+    );
+
+    res.json({ auditLogs: result.rows });
+  } catch (err) {
+    console.error('Error listing audit logs:', err);
+    res.status(500).json({ error: 'Không tải được nhật ký kiểm toán quản trị.' });
+  }
+});
+

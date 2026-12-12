@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Heart, MapPin, Send, Sparkles } from 'lucide-react';
 import { xcoreApi } from '../api/client';
 import type {
-  CyberVenue,
+  CyberVenuePin,
   GameCatalogItem,
   GamerProfile,
   SocialPost,
@@ -12,7 +12,7 @@ import { PlatformBadge, VenueVerificationBadge } from './VerifiedBadge';
 interface SocialPulseViewProps {
   posts: SocialPost[];
   games: GameCatalogItem[];
-  venues: CyberVenue[];
+  venues: CyberVenuePin[];
   currentGamer: GamerProfile | null;
   onJumpToVenueOnMap: (venueId: string) => void;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
@@ -37,6 +37,7 @@ export function SocialPulseView({
   onRefreshData,
   onNotify,
 }: SocialPulseViewProps) {
+  const [composerExpanded, setComposerExpanded] = useState(false);
   const [content, setContent] = useState('');
   const [postTag, setPostTag] = useState('review_quan');
   const [gameSlug, setGameSlug] = useState('');
@@ -60,6 +61,7 @@ export function SocialPulseView({
         content: content.trim(),
       });
       setContent('');
+      setComposerExpanded(false);
       await onRefreshData();
       onNotify('Đã đăng bài lên Bảng tin cộng đồng Xcore!');
     } catch (err) {
@@ -88,91 +90,140 @@ export function SocialPulseView({
         <div>
           <h1 id="pulse-heading">Bảng Tin Cộng Đồng Game Thủ (Pulse Feed)</h1>
           <p className="page-lead">
-            Nơi anh em chia sẻ đánh giá thực tế cấu hình phòng máy, kêu gọi xác nhận{' '}
-            <strong>Tích Xanh</strong> cho quán nét quen và rủ nhau tham gia giải phong trào.
+            Review cấu hình quán nét thực tế, kêu gọi xác nhận{' '}
+            <strong>Tích Xanh</strong> và rủ anh em tham gia giải phong trào.
           </p>
         </div>
       </div>
 
+      {/* Mobile horizontal mission strip */}
+      {pendingVenues.length > 0 && (
+        <div className="show-mobile-only" style={{ marginBottom: '0.85rem' }}>
+          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'hsl(199 92% 70%)', marginBottom: '0.4rem' }}>
+            <Sparkles size={13} style={{ display: 'inline', marginRight: 4 }} />
+            Săn Tích Xanh gần bạn ({pendingVenues.length})
+          </div>
+          <div className="chip-scroll-row">
+            {pendingVenues.map((pv) => (
+              <button
+                key={pv.id}
+                type="button"
+                className="surface-card pending-strip-card"
+                onClick={() => onJumpToVenueOnMap(pv.id)}
+              >
+                <strong>{pv.name}</strong>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                  {pv.district_name} · {pv.gps_checkin_count}/2 GPS ✓
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="pulse-layout">
         <div>
-          {/* Composer or Guest Prompt */}
+          {/* Collapsible 1-line Composer or Guest Prompt */}
           {currentGamer ? (
             <form className="surface-card post-composer" onSubmit={handlePublish}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                 <span className={`avatar-badge tone-${currentGamer.avatar_tone}`}>
                   {currentGamer.avatar_initials}
                 </span>
-                <div>
-                  <strong>{currentGamer.display_name}</strong>{' '}
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    @{currentGamer.username} · {currentGamer.scout_title}
-                  </span>
-                </div>
+                {!composerExpanded ? (
+                  <button
+                    type="button"
+                    className="composer-collapsed-btn"
+                    onClick={() => setComposerExpanded(true)}
+                  >
+                    Chia sẻ review quán nét, ping Wi-Fi hoặc rủ lập team ngay...
+                  </button>
+                ) : (
+                  <div style={{ flex: 1 }}>
+                    <strong>{currentGamer.display_name}</strong>{' '}
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      @{currentGamer.username}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <textarea
-                id="pulse-composer-textarea"
-                rows={3}
-                className="textarea-control"
-                placeholder="Chia sẻ trải nghiệm quán nét vừa ngồi, ping Wi-Fi chơi Liên Quân/Tốc Chiến, hoặc rủ anh em cùng quận tối nay ra nét..."
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-              />
+              {composerExpanded && (
+                <>
+                  <textarea
+                    id="pulse-composer-textarea"
+                    rows={3}
+                    autoFocus
+                    className="textarea-control"
+                    placeholder="Chia sẻ trải nghiệm quán nét vừa ngồi, ping Wi-Fi chơi Liên Quân/Tốc Chiến, hoặc rủ anh em cùng quận tối nay ra nét..."
+                    value={content}
+                    onChange={(e) => setContent(e.target.value)}
+                  />
 
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <select
-                    className="select-control"
-                    value={postTag}
-                    onChange={(e) => setPostTag(e.target.value)}
-                    aria-label="Chủ đề bài viết"
-                  >
-                    <option value="review_quan">Review Quán Nét</option>
-                    <option value="tim_team">Rủ Lập Team</option>
-                    <option value="giai_phong_trao">Giải Đấu Phòng Máy</option>
-                    <option value="highlight">Khoảnh Khắc Game</option>
-                  </select>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <select
+                        className="select-control"
+                        value={postTag}
+                        onChange={(e) => setPostTag(e.target.value)}
+                        aria-label="Chủ đề bài viết"
+                      >
+                        <option value="review_quan">Review Quán Nét</option>
+                        <option value="tim_team">Rủ Lập Team</option>
+                        <option value="giai_phong_trao">Giải Đấu Phòng Máy</option>
+                        <option value="highlight">Khoảnh Khắc Game</option>
+                      </select>
 
-                  <select
-                    className="select-control"
-                    value={gameSlug}
-                    onChange={(e) => setGameSlug(e.target.value)}
-                    aria-label="Gắn thẻ game"
-                  >
-                    <option value="">+ Gắn thẻ Game</option>
-                    {games.map((g) => (
-                      <option key={g.slug} value={g.slug}>
-                        [{g.platform}] {g.short_name}
-                      </option>
-                    ))}
-                  </select>
+                      <select
+                        className="select-control"
+                        value={gameSlug}
+                        onChange={(e) => setGameSlug(e.target.value)}
+                        aria-label="Gắn thẻ game"
+                      >
+                        <option value="">+ Gắn thẻ Game</option>
+                        {games.map((g) => (
+                          <option key={g.slug} value={g.slug}>
+                            [{g.platform}] {g.short_name}
+                          </option>
+                        ))}
+                      </select>
 
-                  <select
-                    className="select-control"
-                    value={venueId}
-                    onChange={(e) => setVenueId(e.target.value)}
-                    aria-label="Gắn địa điểm phòng máy"
-                  >
-                    <option value="">+ Gắn Quán Nét từ CyberMap</option>
-                    {venues.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        [{v.city_code}] {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                      <select
+                        className="select-control"
+                        value={venueId}
+                        onChange={(e) => setVenueId(e.target.value)}
+                        aria-label="Gắn địa điểm phòng máy"
+                      >
+                        <option value="">+ Gắn Quán Nét từ CyberMap</option>
+                        {venues.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            [{v.city_code}] {v.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <button
-                  type="submit"
-                  id="btn-publish-pulse-post"
-                  className="btn btn-primary btn-sm"
-                  disabled={posting || !content.trim()}
-                >
-                  <Send size={14} />
-                  Đăng Bài
-                </button>
-              </div>
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setComposerExpanded(false)}
+                      >
+                        Thu gọn
+                      </button>
+                      <button
+                        type="submit"
+                        id="btn-publish-pulse-post"
+                        className="btn btn-primary btn-sm"
+                        disabled={posting || !content.trim()}
+                      >
+                        <Send size={14} />
+                        Đăng Bài
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </form>
           ) : (
             <div

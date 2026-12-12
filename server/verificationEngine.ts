@@ -195,6 +195,7 @@ export async function recordAndEvaluateVenueVerification(
          gps_checkin_count = $4,
          flag_count = $5,
          verification_status = $6::varchar,
+         updated_at = NOW(),
          verified_at = CASE
            WHEN $6::varchar = 'community_verified' AND verified_at IS NULL THEN NOW()
            ELSE verified_at

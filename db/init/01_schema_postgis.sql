@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name VARCHAR(80) NOT NULL,
     avatar_initials VARCHAR(4) NOT NULL,
     avatar_tone VARCHAR(24) NOT NULL DEFAULT 'emerald',
-    city_code VARCHAR(16) NOT NULL CHECK (city_code IN ('HN', 'HCM', 'DN')),
+    city_code VARCHAR(16) NOT NULL,
     district_name VARCHAR(80) NOT NULL,
     bio TEXT NOT NULL DEFAULT '',
     play_schedule VARCHAR(80) NOT NULL DEFAULT '20:00 - 23:30',
@@ -103,8 +103,9 @@ CREATE TABLE IF NOT EXISTS cyber_venues (
     slug VARCHAR(120) UNIQUE NOT NULL,
     name VARCHAR(140) NOT NULL,
     venue_scale VARCHAR(24) NOT NULL CHECK (venue_scale IN ('esports_arena', 'mini_cyber', 'net_co')),
-    city_code VARCHAR(16) NOT NULL CHECK (city_code IN ('HN', 'HCM', 'DN')),
+    city_code VARCHAR(16) NOT NULL,
     district_name VARCHAR(80) NOT NULL,
+    area_alias VARCHAR(120) NOT NULL DEFAULT '',
     ward_name VARCHAR(80) NOT NULL DEFAULT '',
     street_address VARCHAR(200) NOT NULL,
     alley_access_type VARCHAR(24) NOT NULL DEFAULT 'mat_tien' CHECK (alley_access_type IN ('mat_tien', 'ngo_oto', 'ngo_xe_may', 'hem_sau')),
@@ -128,6 +129,7 @@ CREATE TABLE IF NOT EXISTS cyber_venues (
     flag_count INT NOT NULL DEFAULT 0,
     submitted_by UUID REFERENCES users(id) ON DELETE SET NULL,
     verified_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -174,7 +176,7 @@ CREATE TABLE IF NOT EXISTS lfg_parties (
     title VARCHAR(140) NOT NULL,
     game_slug VARCHAR(32) NOT NULL REFERENCES game_catalog(slug) ON DELETE CASCADE,
     mode_label VARCHAR(64) NOT NULL,
-    city_code VARCHAR(16) NOT NULL CHECK (city_code IN ('HN', 'HCM', 'DN')),
+    city_code VARCHAR(16) NOT NULL,
     is_offline_lan BOOLEAN NOT NULL DEFAULT FALSE,
     venue_id UUID REFERENCES cyber_venues(id) ON DELETE SET NULL,
     max_slots INT NOT NULL DEFAULT 5 CHECK (max_slots BETWEEN 2 AND 10),

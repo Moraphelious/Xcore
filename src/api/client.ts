@@ -1,13 +1,17 @@
 import type {
+  AdminAuditLog,
   AdminLfgItem,
   AdminOverview,
   AdminPostItem,
+  AdminRegion,
   AdminUserItem,
   AdminVenueItem,
   AppFeature,
   AuthUser,
   CrudAction,
   CyberVenue,
+  CyberVenuePin,
+  ErrorLogSummary,
   GameCatalogItem,
   GamerProfile,
   LfgChatMessage,
@@ -15,11 +19,31 @@ import type {
   RbacRole,
   RoleFeaturePermission,
   SocialPost,
+  SystemErrorLog,
   VerificationRules,
 } from '../types/xcore';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 const TOKEN_STORAGE_KEY = 'xcore_auth_token';
+
+export class XcoreApiError extends Error {
+  status: number;
+  errorCode?: string;
+  requestId?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    errorCode?: string,
+    requestId?: string
+  ) {
+    super(message);
+    this.name = 'XcoreApiError';
+    this.status = status;
+    this.errorCode = errorCode;
+    this.requestId = requestId;
+  }
+}
 
 export function getStoredAuthToken(): string | null {
   try {
@@ -55,7 +79,12 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw new XcoreApiError(
+      data.error || `HTTP ${res.status}`,
+      res.status,
+      data.errorCode,
+      data.requestId || res.headers.get('X-Request-Id') || undefined
+    );
   }
   return data as T;
 }
@@ -78,7 +107,7 @@ export const xcoreApi = {
       email?: string;
       password: string;
       displayName: string;
-      cityCode?: 'HN' | 'HCM' | 'DN';
+      cityCode?: string;
       districtName?: string;
       lat?: number | null;
       lng?: number | null;
@@ -108,13 +137,48 @@ export const xcoreApi = {
     updateLocation: (payload: {
       lat: number;
       lng: number;
-      cityCode?: 'HN' | 'HCM' | 'DN';
+      cityCode?: string;
       districtName?: string;
     }) =>
       requestJson<{ user: AuthUser }>('/auth/me/location', {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
+  },
+
+  getRegions: () => requestJson<{ regions: AdminRegion[] }>('/regions'),
+
+  resolveRegion: (lat: number, lng: number) =>
+    requestJson<{
+      region: AdminRegion;
+      nearestCuratedRegion: AdminRegion | null;
+      distanceToCuratedKm: number | null;
+    }>(`/regions/resolve?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
+
+  getVenuePins: (params: Record<string, string | number | undefined>) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    });
+    return requestJson<{
+      rules: VerificationRules;
+      serverTime: string;
+      delta: boolean;
+      regionCode: string;
+      pins: CyberVenuePin[];
+    }>(`/venues/pins?${qs.toString()}`);
+  },
+
+  getVenueDetail: (venueId: string, coords?: { lat: number; lng: number } | null) => {
+    const qs = new URLSearchParams();
+    if (coords) {
+      qs.set('lat', String(coords.lat));
+      qs.set('lng', String(coords.lng));
+    }
+    const qStr = qs.toString();
+    return requestJson<{ rules: VerificationRules; venue: CyberVenue }>(
+      `/venues/${encodeURIComponent(venueId)}${qStr ? `?${qStr}` : ''}`
+    );
   },
 
   admin: {
@@ -255,11 +319,45 @@ export const xcoreApi = {
       requestJson<{ deleted: boolean }>(`/admin/rbac/roles/${roleId}`, {
         method: 'DELETE',
       }),
+
+    getErrors: (params: Record<string, string | undefined> = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') qs.set(k, v);
+      });
+      return requestJson<{ errors: SystemErrorLog[]; summary: ErrorLogSummary }>(
+        `/admin/errors?${qs.toString()}`
+      );
+    },
+    updateError: (
+      errorId: string,
+      payload: { status?: SystemErrorLog['status']; resolutionNote?: string }
+    ) =>
+      requestJson<{ errorLog: SystemErrorLog }>(`/admin/errors/${errorId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    deleteError: (errorId: string) =>
+      requestJson<{ deleted: boolean }>(`/admin/errors/${errorId}`, {
+        method: 'DELETE',
+      }),
+    getAuditLogs: (params: Record<string, string | undefined> = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') qs.set(k, v);
+      });
+      return requestJson<{ auditLogs: AdminAuditLog[] }>(
+        `/admin/audit-logs?${qs.toString()}`
+      );
+    },
   },
 
   getGames: () => requestJson<{ games: GameCatalogItem[] }>('/gamers/games'),
 
-  getGamers: () => requestJson<{ gamers: GamerProfile[] }>('/gamers'),
+  getGamers: (search?: string) =>
+    requestJson<{ gamers: GamerProfile[] }>(
+      `/gamers${search ? `?search=${encodeURIComponent(search)}` : ''}`
+    ),
 
   linkGameAccount: (
     userId: string,
@@ -357,7 +455,7 @@ export const xcoreApi = {
 
   getFeedPosts: (city?: string) =>
     requestJson<{ posts: SocialPost[] }>(
-      `/lfg/feed/posts${city && city !== 'ALL' ? `?city=${city}` : ''}`
+      `/lfg/feed/posts${city && city !== 'ALL' ? `?city=${encodeURIComponent(city)}` : ''}`
     ),
 
   createFeedPost: (payload: {
@@ -372,11 +470,28 @@ export const xcoreApi = {
       body: JSON.stringify(payload),
     }),
 
-  likeFeedPost: (postId: string) =>
-    requestJson<{ likesCount: number }>(`/lfg/feed/posts/${postId}/like`, {
-      method: 'POST',
-    }),
-};
+    likeFeedPost: (postId: string) =>
+      requestJson<{ likesCount: number }>(`/lfg/feed/posts/${postId}/like`, {
+        method: 'POST',
+      }),
+
+    reportClientError: (payload: {
+      source?: 'frontend' | 'user_report';
+      severity?: 'fatal' | 'error' | 'warn';
+      errorCode?: string;
+      message: string;
+      stackTrace?: string | null;
+      routeOrUrl?: string;
+      deviceInfo?: Record<string, unknown>;
+    }) =>
+      requestJson<{ ok: boolean; errorId?: string | null; requestId?: string | null }>(
+        '/telemetry/client-error',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+  };
 
 export function buildGoogleMapsDirectionsUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
@@ -420,7 +535,10 @@ export function canAccessAdmin(user: AuthUser | null): boolean {
       p.roles_permissions?.read ||
       p.roles_permissions?.create ||
       p.roles_permissions?.update ||
-      p.roles_permissions?.delete
+      p.roles_permissions?.delete ||
+      p.system_errors?.read ||
+      p.system_errors?.update ||
+      p.system_errors?.delete
   );
 }
 
@@ -429,13 +547,38 @@ export function formatVnd(amount: number): string {
 }
 
 export const CITY_META: Record<
-  'HN' | 'HCM' | 'DN',
+  string,
   { name: string; center: [number, number]; zoom: number }
 > = {
-  HN: { name: 'Hà Nội', center: [105.818, 21.016], zoom: 12.6 },
-  HCM: { name: 'TP.HCM', center: [106.688, 10.788], zoom: 12.6 },
-  DN: { name: 'Đà Nẵng', center: [108.192, 16.054], zoom: 12.4 },
+  HN: { name: 'TP. Hà Nội', center: [105.818, 21.018], zoom: 12.6 },
+  HCM: { name: 'TP. Hồ Chí Minh', center: [106.688, 10.788], zoom: 12.5 },
+  DN: { name: 'TP. Đà Nẵng', center: [108.192, 16.054], zoom: 12.4 },
+  HP: { name: 'TP. Hải Phòng', center: [106.6881, 20.8449], zoom: 12.2 },
+  HUE: { name: 'TP. Huế', center: [107.5909, 16.4637], zoom: 12.2 },
+  CT: { name: 'TP. Cần Thơ', center: [105.7469, 10.0452], zoom: 12.2 },
 };
+
+export function getRegionMeta(
+  code: string,
+  regions: AdminRegion[] = []
+): { name: string; shortName: string; center: [number, number]; zoom: number } {
+  const found = regions.find((r) => r.code === code);
+  if (found) {
+    return {
+      name: found.name,
+      shortName: found.short_name,
+      center: [found.center_lng, found.center_lat],
+      zoom: found.default_zoom || 12.4,
+    };
+  }
+  const fb = CITY_META[code] || CITY_META.HN;
+  return {
+    name: fb.name,
+    shortName: fb.name.replace(/^TP\.\s*/, ''),
+    center: fb.center,
+    zoom: fb.zoom,
+  };
+}
 
 export const ALLEY_LABELS: Record<string, string> = {
   mat_tien: 'Mặt tiền đường lớn',

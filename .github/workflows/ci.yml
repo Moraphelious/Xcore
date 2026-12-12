@@ -1,0 +1,74 @@
+name: Xcore CI Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  lint-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run oxlint
+        run: npm run lint
+
+      - name: TypeScript check & Vite production build
+        run: npm run build
+
+  postgis-verification:
+    runs-on: ubuntu-latest
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: xcore
+          POSTGRES_PASSWORD: xcore_secret
+          POSTGRES_DB: xcore_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U xcore -d xcore_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://xcore:xcore_secret@localhost:5432/xcore_db
+      DATABASE_SSL: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply PostGIS schema, seeds & migrations
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          PGPASSWORD=xcore_secret psql -h localhost -U xcore -d xcore_db -v ON_ERROR_STOP=1 -f db/init/01_schema_postgis.sql
+          PGPASSWORD=xcore_secret psql -h localhost -U xcore -d xcore_db -v ON_ERROR_STOP=1 -f db/init/02_seed_vietnam.sql
+          PGPASSWORD=xcore_secret psql -h localhost -U xcore -d xcore_db -v ON_ERROR_STOP=1 -f db/migrations/002_auth_rbac_gps.sql
+          PGPASSWORD=xcore_secret psql -h localhost -U xcore -d xcore_db -v ON_ERROR_STOP=1 -f db/migrations/003_regions_observability_scale.sql
+
+      - name: Run PostGIS Verification Engine & Migration Smoke Tests
+        run: npm run test:postgis

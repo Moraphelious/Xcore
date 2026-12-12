@@ -2,18 +2,17 @@ import { Router, type Response } from 'express';
 import { pool } from '../db.js';
 import {
   CITY_DEFAULT_COORDS,
-  detectNearestCity,
   generateSessionToken,
   hashPassword,
   hashSessionToken,
   verifyPassword,
-  type PilotCityCode,
 } from '../authUtils.js';
 import {
   extractSessionToken,
   loadUserWithPermissions,
   requireAuth,
 } from '../middleware/auth.js';
+import { isValidRegionCode, resolveRegionByCoords } from './regions.js';
 
 export const authRouter = Router();
 
@@ -60,7 +59,7 @@ async function createSessionForUser(userId: string, res: Response): Promise<stri
   return rawToken;
 }
 
-// POST /api/auth/register - Register new account with immediate GPS/City Location Setup
+// POST /api/auth/register - Register new account with immediate GPS / 34-Province Location Setup
 authRouter.post('/register', async (req, res) => {
   const client = await pool.connect();
   try {
@@ -136,16 +135,30 @@ authRouter.post('/register', async (req, res) => {
       Math.abs(parsedLat) <= 90 &&
       Math.abs(parsedLng) <= 180;
 
-    const validCityCodes: PilotCityCode[] = ['HN', 'HCM', 'DN'];
-    let resolvedCity: PilotCityCode = validCityCodes.includes(cityCode)
-      ? cityCode
-      : hasValidGps
-        ? detectNearestCity(parsedLat as number, parsedLng as number)
-        : 'HN';
+    let resolvedCity = 'HN';
+    let homeCoords = CITY_DEFAULT_COORDS.HN;
+    let resolvedRegionShortName = 'Hà Nội';
 
-    const homeCoords = hasValidGps
-      ? { lat: parsedLat as number, lng: parsedLng as number }
-      : CITY_DEFAULT_COORDS[resolvedCity];
+    if (hasValidGps) {
+      const gpsRegion = await resolveRegionByCoords(parsedLat as number, parsedLng as number);
+      resolvedCity = gpsRegion.region?.code || 'HN';
+      resolvedRegionShortName = gpsRegion.region?.short_name || resolvedCity;
+      homeCoords = { lat: parsedLat as number, lng: parsedLng as number };
+    } else if (cityCode && (await isValidRegionCode(String(cityCode)))) {
+      resolvedCity = String(cityCode).trim().toUpperCase();
+      const regionRow = await client.query(
+        `SELECT short_name, ST_Y(center_point::geometry)::float8 AS lat, ST_X(center_point::geometry)::float8 AS lng
+         FROM admin_regions WHERE code = $1 LIMIT 1`,
+        [resolvedCity]
+      );
+      if (regionRow.rows[0]) {
+        resolvedRegionShortName = regionRow.rows[0].short_name;
+        homeCoords = {
+          lat: Number(regionRow.rows[0].lat),
+          lng: Number(regionRow.rows[0].lng),
+        };
+      }
+    }
 
     const resolvedDistrict =
       String(districtName || '').trim() ||
@@ -153,7 +166,9 @@ authRouter.post('/register', async (req, res) => {
         ? 'Cầu Giấy'
         : resolvedCity === 'HCM'
           ? 'Quận 10'
-          : 'Hải Châu');
+          : resolvedCity === 'DN'
+            ? 'Hải Châu'
+            : `Trung tâm ${resolvedRegionShortName}`);
 
     const tones = ['emerald', 'sky', 'amber', 'teal', 'slate'];
     const avatarTone = tones[cleanUsername.length % tones.length];
@@ -293,7 +308,7 @@ authRouter.get('/me', (req, res) => {
   res.json({ user: req.authUser || null });
 });
 
-// PUT /api/auth/me/location - Update current gamer GPS coordinates & pilot city
+// PUT /api/auth/me/location - Update current gamer GPS coordinates & resolved admin region
 authRouter.put('/me/location', requireAuth, async (req, res) => {
   try {
     const { lat, lng, cityCode, districtName } = req.body;
@@ -310,10 +325,13 @@ authRouter.put('/me/location', requireAuth, async (req, res) => {
       return;
     }
 
-    const validCities: PilotCityCode[] = ['HN', 'HCM', 'DN'];
-    const resolvedCity: PilotCityCode = validCities.includes(cityCode)
-      ? cityCode
-      : detectNearestCity(parsedLat, parsedLng);
+    let resolvedCity = 'HN';
+    if (cityCode && (await isValidRegionCode(String(cityCode)))) {
+      resolvedCity = String(cityCode).trim().toUpperCase();
+    } else {
+      const gpsRegion = await resolveRegionByCoords(parsedLat, parsedLng);
+      resolvedCity = gpsRegion.region?.code || 'HN';
+    }
 
     const cleanDistrict = districtName ? String(districtName).trim() : null;
 
