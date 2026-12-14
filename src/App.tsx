@@ -36,6 +36,7 @@ import { TopNav, type ActiveTab } from './components/TopNav';
 import { CyberMapView } from './components/CyberMapView';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { CommandPalette } from './components/CommandPalette';
 
 const LfgArenaView = lazy(() =>
   import('./components/LfgArenaView').then((m) => ({ default: m.LfgArenaView }))
@@ -73,6 +74,36 @@ export default function App() {
     () => loadRegionPinsFromCache(initialRegionCode),
     [initialRegionCode]
   );
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('xcore_reui_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [cmdOpen, setCmdOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('xcore_reui_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
     tabFromPath(window.location.pathname)
@@ -500,7 +531,7 @@ export default function App() {
   );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell reui-app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <TopNav
         activeTab={activeTab}
         onSelectTab={navigateToTab}
@@ -513,6 +544,11 @@ export default function App() {
         onUpdateGps={() => void handleUpdateGpsLocation()}
         updatingGps={updatingGps}
         onOpenQuickBugReport={() => setBugModalOpen(true)}
+        onOpenCommandPalette={() => setCmdOpen(true)}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         onTriggerQuickAddVenue={() => {
           navigateToTab('map');
           setExternalAddVenueTick((t) => t + 1);
@@ -685,6 +721,29 @@ export default function App() {
         onClose={() => setAuthModalState((prev) => ({ ...prev, open: false }))}
         onAuthSuccess={handleAuthSuccess}
         onNotify={notify}
+      />
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        showAdminTab={canAccessAdmin(authUser)}
+        pins={pins}
+        regions={regions}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onSelectTab={navigateToTab}
+        onSelectCity={handleSelectCity}
+        onJumpToVenue={handleJumpToVenueOnMap}
+        onUpdateGps={() => void handleUpdateGpsLocation()}
+        onQuickAddVenue={() => {
+          navigateToTab('map');
+          setExternalAddVenueTick((t) => t + 1);
+        }}
+        onQuickCreateLfg={() => {
+          navigateToTab('lfg');
+          setExternalCreateLfgTick((t) => t + 1);
+        }}
+        onQuickBugReport={() => setBugModalOpen(true)}
       />
 
       {/* Quick User Bug Report Modal */}
