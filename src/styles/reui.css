@@ -1059,3 +1059,17 @@ body {
   }
 }
 
+.user-gps-label-pill {
+  white-space: nowrap;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(9, 14, 21, 0.92);
+  border: 1px solid hsla(158, 72%, 50%, 0.55);
+  color: hsl(158 80% 72%);
+  font-size: 0.68rem;
+  font-weight: 700;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+
