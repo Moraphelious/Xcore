@@ -1,5 +1,6 @@
 import { Plus, Save, Trash2 } from 'lucide-react';
 import type { AppFeature, RbacRole } from '../../types/xcore';
+import { ReuiSwitch } from '../ui/ReuiPrimitives';
 
 export type MatrixPermissionDraft = Record<
   string,
@@ -187,13 +188,14 @@ export function AdminRbacTab({
                     {(['can_create', 'can_read', 'can_update', 'can_delete'] as const).map(
                       (k) => (
                         <td key={k} style={{ textAlign: 'center' }}>
-                          <input
-                            type="checkbox"
-                            aria-label={`${selectedRole?.code}-${f.code}-${k}`}
-                            checked={perm[k]}
-                            disabled={!canRbacUpdate}
-                            onChange={() => onTogglePerm(f.code, k)}
-                          />
+                          <div style={{ display: 'inline-flex', justifyContent: 'center' }}>
+                            <ReuiSwitch
+                              ariaLabel={`${selectedRole?.code}-${f.code}-${k}`}
+                              checked={perm[k]}
+                              disabled={!canRbacUpdate}
+                              onChange={() => onTogglePerm(f.code, k)}
+                            />
+                          </div>
                         </td>
                       )
                     )}
@@ -232,15 +234,15 @@ export function AdminRbacTab({
                       ['can_delete', 'Delete (Xóa)'],
                     ] as const
                   ).map(([k, label]) => (
-                    <label key={k} className="rbac-switch-pill">
-                      <input
-                        type="checkbox"
+                    <div key={k} className="rbac-switch-pill" style={{ justifyContent: 'space-between' }}>
+                      <span>{label}</span>
+                      <ReuiSwitch
+                        ariaLabel={`${selectedRole?.code}-${f.code}-${k}-mobile`}
                         checked={perm[k]}
                         disabled={!canRbacUpdate}
                         onChange={() => onTogglePerm(f.code, k)}
                       />
-                      <span>{label}</span>
-                    </label>
+                    </div>
                   ))}
                 </div>
               </details>

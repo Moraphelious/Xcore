@@ -1,14 +1,19 @@
 import { useMemo, useState } from 'react';
 import {
   Bug,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   IdCard,
   LocateFixed,
   LogIn,
   LogOut,
   MapPin,
+  Moon,
   Plus,
+  Search,
   ShieldCheck,
+  Sun,
   Users,
   X,
 } from 'lucide-react';
@@ -29,11 +34,24 @@ interface TopNavProps {
   onUpdateGps: () => void;
   updatingGps: boolean;
   onOpenQuickBugReport: () => void;
+  onOpenCommandPalette: () => void;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   onTriggerQuickAddVenue: () => void;
   onTriggerQuickCreateLfg: () => void;
   venueCount: number;
   openPartyCount: number;
 }
+
+const PAGE_TITLES: Record<ActiveTab, { title: string; subtitle: string }> = {
+  map: { title: 'Bản đồ CyberMap', subtitle: 'Quán Net & Cybergame Tích Xanh' },
+  lfg: { title: 'Sảnh Tìm Team LFG', subtitle: 'Ghép kèo PC & Mobile quanh bạn' },
+  pulse: { title: 'Bảng Tin Cộng Đồng', subtitle: 'Check-in GPS & Review thực tế' },
+  passport: { title: 'Hồ Sơ Gamer Passport', subtitle: 'Liên kết tài khoản & Uy tín Scout' },
+  admin: { title: 'Quản Trị Hệ Thống', subtitle: 'RBAC CRUD · Error Tracker · Audit Log' },
+};
 
 export function TopNav({
   activeTab,
@@ -47,6 +65,11 @@ export function TopNav({
   onUpdateGps,
   updatingGps,
   onOpenQuickBugReport,
+  onOpenCommandPalette,
+  theme,
+  onToggleTheme,
+  sidebarCollapsed,
+  onToggleSidebar,
   onTriggerQuickAddVenue,
   onTriggerQuickCreateLfg,
   venueCount,
@@ -58,29 +81,195 @@ export function TopNav({
   const showAdminTab = canAccessAdmin(authUser);
 
   const activeRegionLabel = useMemo(() => {
-    if (selectedCity === 'ALL') return 'Toàn quốc (34 tỉnh/TP)';
+    if (selectedCity === 'ALL') return 'Toàn quốc (34 tỉnh)';
     return getRegionMeta(selectedCity, regions).name;
   }, [selectedCity, regions]);
 
+  const activeMeta = PAGE_TITLES[activeTab];
+
   return (
     <>
-      <header className="top-header">
-        <div className="top-header-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+      {/* Desktop ReUI Left Sidebar */}
+      <aside
+        className={`reui-sidebar hide-mobile ${sidebarCollapsed ? 'collapsed' : ''}`}
+        aria-label="Thanh điều hướng ReUI"
+      >
+        <div className="reui-sidebar-top">
+          <button
+            type="button"
+            id="nav-brand-home"
+            className="reui-brand-btn"
+            onClick={() => onSelectTab('map')}
+            title="Xcore — CyberMap & Gamer Social"
+          >
+            <span className="brand-mark">XC</span>
+            {!sidebarCollapsed && (
+              <span className="reui-brand-copy">
+                <span className="brand-title">Xcore</span>
+                <span className="brand-subtitle">Vietnam Pilot</span>
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="reui-icon-btn"
+            onClick={onToggleSidebar}
+            title={sidebarCollapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+            aria-label="Thu gọn hoặc mở rộng thanh điều hướng"
+          >
+            {sidebarCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+          </button>
+        </div>
+
+        <nav className="reui-sidebar-nav" aria-label="Điều hướng chính">
+          {!sidebarCollapsed && <div className="reui-nav-group-label">Không gian Game thủ</div>}
+
+          <button
+            type="button"
+            id="tab-btn-map"
+            className={`reui-sidebar-item ${activeTab === 'map' ? 'active' : ''}`}
+            onClick={() => onSelectTab('map')}
+            title="CyberMap"
+          >
+            <MapPin size={16} />
+            {!sidebarCollapsed && (
+              <>
+                <span className="reui-sidebar-label">CyberMap</span>
+                <span className="nav-count">{venueCount}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-lfg"
+            className={`reui-sidebar-item ${activeTab === 'lfg' ? 'active' : ''}`}
+            onClick={() => onSelectTab('lfg')}
+            title="Tìm Team LFG"
+          >
+            <Users size={16} />
+            {!sidebarCollapsed && (
+              <>
+                <span className="reui-sidebar-label">Tìm Team</span>
+                <span className="nav-count">{openPartyCount}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-pulse"
+            className={`reui-sidebar-item ${activeTab === 'pulse' ? 'active' : ''}`}
+            onClick={() => onSelectTab('pulse')}
+            title="Bảng Tin Cộng Đồng"
+          >
+            <Flame size={16} />
+            {!sidebarCollapsed && <span className="reui-sidebar-label">Bảng Tin</span>}
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-passport"
+            className={`reui-sidebar-item ${activeTab === 'passport' ? 'active' : ''}`}
+            onClick={() => onSelectTab('passport')}
+            title="Hồ Sơ Gamer Passport"
+          >
+            <IdCard size={16} />
+            {!sidebarCollapsed && <span className="reui-sidebar-label">Hồ Sơ</span>}
+          </button>
+
+          {showAdminTab && (
+            <>
+              {!sidebarCollapsed && <div className="reui-nav-group-label">Vận hành &amp; QA</div>}
+              <button
+                type="button"
+                id="tab-btn-admin"
+                className={`reui-sidebar-item admin-item ${activeTab === 'admin' ? 'active' : ''}`}
+                onClick={() => onSelectTab('admin')}
+                title="Quản Trị Hệ Thống"
+              >
+                <ShieldCheck size={16} />
+                {!sidebarCollapsed && <span className="reui-sidebar-label">Quản Trị</span>}
+              </button>
+            </>
+          )}
+        </nav>
+
+        <div className="reui-sidebar-footer">
+          {!sidebarCollapsed && (
+            <div className="reui-sidebar-quick-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={onTriggerQuickAddVenue}
+              >
+                <Plus size={14} />
+                Ghim quán Net mới
+              </button>
+            </div>
+          )}
+
+          {authUser ? (
+            <div className="reui-sidebar-user">
+              <span className={`avatar-badge tone-${authUser.avatar_tone}`}>
+                {authUser.avatar_initials}
+              </span>
+              {!sidebarCollapsed && (
+                <div className="reui-sidebar-user-meta">
+                  <div className="reui-sidebar-user-name">@{authUser.username}</div>
+                  <div className="reui-sidebar-user-role">{authUser.role_name}</div>
+                </div>
+              )}
+              {!sidebarCollapsed && (
+                <button
+                  type="button"
+                  id="btn-sidebar-logout"
+                  className="reui-icon-btn"
+                  title="Đăng xuất tài khoản"
+                  onClick={onLogout}
+                >
+                  <LogOut size={14} />
+                </button>
+              )}
+            </div>
+          ) : (
             <button
               type="button"
-              id="nav-brand-home"
-              className="brand-lockup"
+              className="btn btn-secondary btn-sm"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => onOpenAuth('login')}
+              title="Đăng nhập"
+            >
+              <LogIn size={14} />
+              {!sidebarCollapsed && <span>Đăng nhập</span>}
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Top Command Bar (Desktop & Mobile unified ReUI Header) */}
+      <header className="top-header">
+        <div className="top-header-inner">
+          <div className="reui-topbar-left">
+            {/* Mobile Brand Mark */}
+            <button
+              type="button"
+              className="brand-lockup show-mobile-only"
               onClick={() => onSelectTab('map')}
             >
               <span className="brand-mark">XC</span>
-              <span>
-                <span className="brand-title">Xcore</span>
-                <span className="brand-subtitle hide-mobile">CyberMap &amp; Gamer Social</span>
-              </span>
             </button>
 
-            {/* Region Indicator Chip (replaces 4 city buttons) */}
+            {/* Breadcrumb / Page Title */}
+            <div className="reui-page-heading">
+              <span className="reui-page-title">{activeMeta.title}</span>
+              <span className="reui-page-sep hide-mobile">/</span>
+              <span className="reui-page-sub hide-tablet">{activeMeta.subtitle}</span>
+            </div>
+
+            {/* Region Indicator Chip */}
             <div style={{ position: 'relative' }}>
               <button
                 type="button"
@@ -89,7 +278,7 @@ export function TopNav({
                 onClick={() => setRegionPopoverOpen((v) => !v)}
                 title="Đổi khu vực hành chính hoặc cập nhật GPS"
               >
-                <MapPin size={14} color="hsl(158 72% 58%)" />
+                <MapPin size={13} className="reui-accent-icon" />
                 <span>{activeRegionLabel}</span>
               </button>
 
@@ -99,7 +288,7 @@ export function TopNav({
                     <strong>Chọn khu vực hành chính</strong>
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
+                      className="reui-icon-btn"
                       onClick={() => setRegionPopoverOpen(false)}
                     >
                       <X size={14} />
@@ -144,64 +333,32 @@ export function TopNav({
             </div>
           </div>
 
-          {/* Desktop Primary Nav */}
-          <nav className="primary-nav hide-mobile" aria-label="Điều hướng chính">
-            <button
-              type="button"
-              id="tab-btn-map"
-              className={`nav-tab ${activeTab === 'map' ? 'active' : ''}`}
-              onClick={() => onSelectTab('map')}
-            >
-              <MapPin size={15} />
-              CyberMap
-              <span className="nav-count">{venueCount}</span>
-            </button>
-
-            <button
-              type="button"
-              id="tab-btn-lfg"
-              className={`nav-tab ${activeTab === 'lfg' ? 'active' : ''}`}
-              onClick={() => onSelectTab('lfg')}
-            >
-              <Users size={15} />
-              Tìm Team
-              <span className="nav-count">{openPartyCount}</span>
-            </button>
-
-            <button
-              type="button"
-              id="tab-btn-pulse"
-              className={`nav-tab ${activeTab === 'pulse' ? 'active' : ''}`}
-              onClick={() => onSelectTab('pulse')}
-            >
-              <Flame size={15} />
-              Bảng Tin
-            </button>
-
-            <button
-              type="button"
-              id="tab-btn-passport"
-              className={`nav-tab ${activeTab === 'passport' ? 'active' : ''}`}
-              onClick={() => onSelectTab('passport')}
-            >
-              <IdCard size={15} />
-              Hồ Sơ
-            </button>
-
-            {showAdminTab && (
-              <button
-                type="button"
-                id="tab-btn-admin"
-                className={`nav-tab admin-tab ${activeTab === 'admin' ? 'active' : ''}`}
-                onClick={() => onSelectTab('admin')}
-              >
-                <ShieldCheck size={15} />
-                Quản Trị
-              </button>
-            )}
-          </nav>
-
           <div className="header-controls">
+            {/* ReUI Command Search Trigger */}
+            <button
+              type="button"
+              id="btn-header-command-search"
+              className="reui-cmd-trigger hide-mobile"
+              onClick={onOpenCommandPalette}
+              title="Tìm nhanh quán net, tỉnh thành, hành động (Ctrl+K)"
+            >
+              <Search size={13} />
+              <span>Tìm nhanh...</span>
+              <kbd className="reui-kbd">⌘K</kbd>
+            </button>
+
+            {/* Light / Dark Theme Toggle */}
+            <button
+              type="button"
+              id="btn-header-theme-toggle"
+              className="reui-icon-btn"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              aria-label="Đổi giao diện Sáng hoặc Tối"
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+
             <button
               type="button"
               id="btn-header-bug-report"
@@ -214,22 +371,14 @@ export function TopNav({
             </button>
 
             {authUser ? (
-              <div className="gamer-switcher" style={{ gap: '0.45rem' }}>
+              <div className="gamer-switcher show-mobile-flex" style={{ gap: '0.35rem' }}>
                 <span className={`avatar-badge tone-${authUser.avatar_tone}`}>
                   {authUser.avatar_initials}
                 </span>
-                <div className="hide-mobile" style={{ lineHeight: 1.2 }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                    @{authUser.username}
-                  </div>
-                  <div style={{ fontSize: '0.67rem', color: 'hsl(158 70% 62%)' }}>
-                    {authUser.role_name}
-                  </div>
-                </div>
                 <button
                   type="button"
                   id="btn-header-logout"
-                  className="btn btn-ghost btn-sm"
+                  className="reui-icon-btn"
                   title="Đăng xuất tài khoản"
                   onClick={onLogout}
                 >
@@ -277,7 +426,7 @@ export function TopNav({
           aria-label="Hành động nhanh"
           onClick={() => setQuickSheetOpen(true)}
         >
-          <Plus size={22} />
+          <Plus size={20} />
         </button>
 
         <button
@@ -318,7 +467,7 @@ export function TopNav({
               <h3>Hành động nhanh Xcore</h3>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="reui-icon-btn"
                 onClick={() => setQuickSheetOpen(false)}
               >
                 <X size={16} />
@@ -345,6 +494,17 @@ export function TopNav({
             >
               <Users size={16} />
               Tạo phòng tìm team LFG
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setQuickSheetOpen(false);
+                onOpenCommandPalette();
+              }}
+            >
+              <Search size={16} />
+              Tìm nhanh quán &amp; 34 tỉnh/thành
             </button>
             {showAdminTab && (
               <button

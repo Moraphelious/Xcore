@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 
 function xcorePostgisApiPlugin(): Plugin {
@@ -25,7 +26,7 @@ function xcorePostgisApiPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), xcorePostgisApiPlugin()],
+  plugins: [react(), tailwindcss(), xcorePostgisApiPlugin()],
   server: {
     port: 5173,
     host: '0.0.0.0',
