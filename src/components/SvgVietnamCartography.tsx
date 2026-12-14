@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatVnd, getRegionMeta } from '../api/client';
 import {
   VIETNAM_CYBERMAP_STYLE,
@@ -41,6 +41,24 @@ export function SvgVietnamCartography({
   fallbackReason,
 }: SvgVietnamCartographyProps) {
   const [zoomScale, setZoomScale] = useState(1);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState<{ w: number; h: number }>({ w: 800, h: 500 });
+
+  // Keep SVG viewBox strictly 1:1 with container pixels so circles, user dot, and pins never drift apart
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const sync = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 50 && rect.height > 50) {
+        setDims({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      }
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const activeRegionCode: string =
     selectedCity !== 'ALL'
@@ -54,28 +72,23 @@ export function SvgVietnamCartography({
 
   const center = useMemo<[number, number]>(() => {
     if (selectedVenue && (selectedCity === 'ALL' || selectedVenue.city_code === activeRegionCode)) {
-      return [
-        (regionMeta.center[0] + selectedVenue.lng) / 2,
-        (regionMeta.center[1] + selectedVenue.lat) / 2,
-      ];
+      return [selectedVenue.lng, selectedVenue.lat];
     }
-    if (userCoords && selectedCity === activeRegionCode) {
-      return [
-        (regionMeta.center[0] * 0.4 + userCoords.lng * 0.6),
-        (regionMeta.center[1] * 0.4 + userCoords.lat * 0.6),
-      ];
+    if (userCoords && (selectedCity === 'ALL' || selectedCity === activeRegionCode)) {
+      return [userCoords.lng, userCoords.lat];
     }
     return regionMeta.center;
   }, [activeRegionCode, regionMeta, selectedCity, selectedVenue, userCoords]);
 
-  const spanDeg = 0.11 / zoomScale;
-  const width = 900;
-  const height = 670;
+  const width = dims.w;
+  const height = dims.h;
+  const spanDeg = 0.085 / zoomScale;
+  const pxPerDeg = Math.min(width, height) / spanDeg;
 
   const project = (lng: number, lat: number): [number, number] => {
     const cosLat = Math.cos((center[1] * Math.PI) / 180);
-    const x = width / 2 + ((lng - center[0]) * cosLat * width) / spanDeg;
-    const y = height / 2 - ((lat - center[1]) * width) / spanDeg;
+    const x = width / 2 + (lng - center[0]) * cosLat * pxPerDeg;
+    const y = height / 2 - (lat - center[1]) * pxPerDeg;
     return [Number(x.toFixed(1)), Number(y.toFixed(1))];
   };
 
@@ -106,10 +119,11 @@ export function SvgVietnamCartography({
     [venues, selectedCity, activeRegionCode]
   );
 
-  const pxPerKm = (1 / 111.32) * (width / spanDeg);
+  const pxPerKm = pxPerDeg / 111.32;
 
   return (
     <div
+      ref={hostRef}
       className="map-canvas"
       id="xcore-svg-cartography"
       role="region"
@@ -118,7 +132,7 @@ export function SvgVietnamCartography({
     >
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="xMidYMid slice"
+        preserveAspectRatio="none"
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
@@ -194,7 +208,7 @@ export function SvgVietnamCartography({
           );
         })}
 
-        {/* User GPS 1km & 3km Distance Rings */}
+        {/* User GPS 1km & 3km Distance Rings + Exact Centered Core Dot */}
         {userCoords &&
           (() => {
             const [ux, uy] = project(userCoords.lng, userCoords.lat);
@@ -223,6 +237,15 @@ export function SvgVietnamCartography({
                   strokeWidth={1.4}
                   strokeDasharray="4 4"
                 />
+                <circle cx={ux} cy={uy} r={13} fill="rgba(16, 185, 129, 0.24)" />
+                <circle
+                  cx={ux}
+                  cy={uy}
+                  r={6.5}
+                  fill="#34d399"
+                  stroke="#091016"
+                  strokeWidth={2.2}
+                />
               </g>
             );
           })()}
@@ -246,39 +269,33 @@ export function SvgVietnamCartography({
           })()}
       </svg>
 
-      {/* Pulsing User Location Marker */}
+      {/* Exact-Pixel User Location Label */}
       {userCoords &&
         (() => {
           const [ux, uy] = project(userCoords.lng, userCoords.lat);
-          const leftPct = (ux / width) * 100;
-          const topPct = (uy / height) * 100;
-          if (leftPct < 1 || leftPct > 99 || topPct < 1 || topPct > 99) return null;
+          if (ux < 8 || ux > width - 8 || uy < 8 || uy > height - 8) return null;
           return (
             <div
-              className="user-gps-marker"
+              className="user-gps-label-pill"
               style={{
                 position: 'absolute',
-                left: `${leftPct}%`,
-                top: `${topPct}%`,
-                transform: 'translate(-50%, -50%)',
+                left: `${ux}px`,
+                top: `${uy + 12}px`,
+                transform: 'translateX(-50%)',
                 zIndex: 6,
                 pointerEvents: 'none',
               }}
               title="Vị trí của tôi"
             >
-              <span className="user-gps-pulse" />
-              <span className="user-gps-core" />
-              <span className="user-gps-label">Vị trí của tôi</span>
+              Vị trí của tôi
             </div>
           );
         })()}
 
-      {/* Interactive HTML Venue Price & Verification Pins */}
+      {/* Interactive HTML Venue Price & Verification Pins (exact 1:1 pixel sync with SVG) */}
       {visibleVenues.map((venue) => {
         const [x, y] = project(venue.lng, venue.lat);
-        const leftPct = (x / width) * 100;
-        const topPct = (y / height) * 100;
-        if (leftPct < 2 || leftPct > 98 || topPct < 4 || topPct > 96) return null;
+        if (x < 12 || x > width - 12 || y < 14 || y > height - 14) return null;
 
         const statusSymbol =
           venue.verification_status === 'official_partner'
@@ -293,35 +310,50 @@ export function SvgVietnamCartography({
             key={venue.id}
             type="button"
             className={`xcore-map-pin ${venue.verification_status} ${
-              selectedVenue?.id === venue.id ? 'active' : ''
+              selectedVenue?.id === venue.id ? 'selected' : ''
             }`}
             style={{
               position: 'absolute',
-              left: `${leftPct}%`,
-              top: `${topPct}%`,
+              left: `${x}px`,
+              top: `${y}px`,
               transform: 'translate(-50%, -50%)',
+              zIndex: selectedVenue?.id === venue.id ? 8 : 4,
             }}
-            title={`${venue.name} (${formatVnd(venue.min_price_vnd)}/giờ)`}
             onClick={() => onSelectVenue(venue)}
+            title={`${venue.name} — ${formatVnd(venue.min_price_vnd)}/h`}
           >
-            {statusSymbol} {shortK}
+            <span>{statusSymbol}</span>
+            <span>{shortK}</span>
           </button>
         );
       })}
 
-      {/* Mode Badge */}
-      <div className="map-engine-badge">
-        SVG Offline · {regionMeta.shortName}
-        {fallbackReason ? ` (${fallbackReason})` : ''}
+      {/* Minimal SVG Fallback Pill */}
+      <div className="map-status-pill">
+        <span>
+          SVG Offline · {regionMeta.shortName}
+          {fallbackReason ? ` (${fallbackReason})` : ''}
+        </span>
       </div>
 
-      {/* Zoom & GPS Controls */}
-      <div className="map-fab-stack">
+      {/* Minimal Zoom + Recenter Controls */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 12,
+          zIndex: 10,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.35rem',
+        }}
+      >
         {onRecenterGps && (
           <button
             type="button"
-            className="map-fab-btn"
-            title="Cập nhật & định vị lại vị trí của tôi"
+            className="btn btn-secondary btn-sm"
+            style={{ width: 34, height: 34, padding: 0 }}
+            title="Cập nhật vị trí GPS của tôi"
             onClick={onRecenterGps}
           >
             ◎
@@ -329,17 +361,19 @@ export function SvgVietnamCartography({
         )}
         <button
           type="button"
-          className="map-fab-btn"
-          aria-label="Phóng to bản đồ"
+          className="btn btn-secondary btn-sm"
+          style={{ width: 34, height: 34, padding: 0 }}
+          title="Phóng to bản đồ"
           onClick={() => setZoomScale((z) => Math.min(2.6, Number((z + 0.3).toFixed(2))))}
         >
           +
         </button>
         <button
           type="button"
-          className="map-fab-btn"
-          aria-label="Thu nhỏ bản đồ"
-          onClick={() => setZoomScale((z) => Math.max(0.55, Number((z - 0.3).toFixed(2))))}
+          className="btn btn-secondary btn-sm"
+          style={{ width: 34, height: 34, padding: 0 }}
+          title="Thu nhỏ bản đồ"
+          onClick={() => setZoomScale((z) => Math.max(0.65, Number((z - 0.3).toFixed(2))))}
         >
           −
         </button>

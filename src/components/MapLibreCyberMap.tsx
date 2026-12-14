@@ -5,6 +5,7 @@ import {
   Marker,
   NavigationControl,
   type GeoJSONSource,
+  type StyleSpecification,
 } from 'maplibre-gl';
 import { Layers, LocateFixed } from 'lucide-react';
 import { getRegionMeta } from '../api/client';
@@ -12,6 +13,50 @@ import type { AdminRegion, CityCode, CyberVenuePin } from '../types/xcore';
 import { detectWebGLSupport, SvgVietnamCartography } from './SvgVietnamCartography';
 
 export const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+
+/**
+ * Reliable real-street dark raster fallback (CartoDB Dark Matter @2x Retina).
+ * Shows full Vietnamese street network, alleys (ngõ/hẻm), rivers, and district names
+ * around ANY GPS coordinate without vector glyph/sprite 404 failures.
+ */
+export const CARTO_DARK_RASTER_STYLE: StyleSpecification = {
+  version: 8,
+  name: 'Xcore Dark Streets (Carto Retina)',
+  sources: {
+    'carto-dark-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: '© OpenStreetMap contributors © CARTO',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-dark-bg',
+      type: 'background',
+      paint: { 'background-color': '#0b1017' },
+    },
+    {
+      id: 'carto-dark-raster',
+      type: 'raster',
+      source: 'carto-dark-tiles',
+      minzoom: 0,
+      maxzoom: 20,
+      paint: {
+        'raster-brightness-min': 0.04,
+        'raster-contrast': 0.08,
+      },
+    },
+  ],
+};
+
+type BasemapMode = 'openfreemap' | 'carto_dark';
 
 interface MapLibreCyberMapProps {
   venues: CyberVenuePin[];
@@ -28,7 +73,7 @@ function buildCirclePolygon(
   centerLng: number,
   centerLat: number,
   radiusMeters: number,
-  steps = 64
+  steps = 72
 ): [number, number][] {
   const coords: [number, number][] = [];
   const dLat = radiusMeters / 111320;
@@ -56,8 +101,9 @@ export function MapLibreCyberMap({
 }: MapLibreCyberMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const userMarkerRef = useRef<Marker | null>(null);
+  const userLabelMarkerRef = useRef<Marker | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>('carto_dark');
   const [useSvgFallback, setUseSvgFallback] = useState(
     () => !detectWebGLSupport()
   );
@@ -71,6 +117,12 @@ export function MapLibreCyberMap({
   onSelectRef.current = onSelectVenue;
   const onViewportRef = useRef(onViewportChange);
   onViewportRef.current = onViewportChange;
+  const initialCenterRef = useRef<[number, number]>(
+    userCoords ? [userCoords.lng, userCoords.lat] : getRegionMeta(selectedCity !== 'ALL' ? selectedCity : 'HN', regions).center
+  );
+  const initialZoomRef = useRef<number>(
+    userCoords ? 14 : getRegionMeta(selectedCity !== 'ALL' ? selectedCity : 'HN', regions).zoom
+  );
 
   const activeRegionCode =
     selectedCity !== 'ALL' ? selectedCity : selectedVenue?.city_code || 'HN';
@@ -113,7 +165,7 @@ export function MapLibreCyberMap({
       features: [
         {
           type: 'Feature' as const,
-          properties: { radius: '3km' },
+          properties: { kind: 'ring', radius: '3km' },
           geometry: {
             type: 'Polygon' as const,
             coordinates: [buildCirclePolygon(userCoords.lng, userCoords.lat, 3000)],
@@ -121,10 +173,18 @@ export function MapLibreCyberMap({
         },
         {
           type: 'Feature' as const,
-          properties: { radius: '1km' },
+          properties: { kind: 'ring', radius: '1km' },
           geometry: {
             type: 'Polygon' as const,
             coordinates: [buildCirclePolygon(userCoords.lng, userCoords.lat, 1000)],
+          },
+        },
+        {
+          type: 'Feature' as const,
+          properties: { kind: 'dot' },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [userCoords.lng, userCoords.lat],
           },
         },
       ],
@@ -137,13 +197,18 @@ export function MapLibreCyberMap({
     let styleLoaded = false;
     let disposed = false;
 
+    const styleConfig: string | StyleSpecification =
+      basemapMode === 'openfreemap'
+        ? OPENFREEMAP_DARK_STYLE
+        : CARTO_DARK_RASTER_STYLE;
+
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
         container: containerRef.current,
-        style: OPENFREEMAP_DARK_STYLE,
-        center: regionMeta.center,
-        zoom: regionMeta.zoom,
+        style: styleConfig,
+        center: initialCenterRef.current,
+        zoom: initialZoomRef.current,
         attributionControl: false,
       });
     } catch {
@@ -157,10 +222,15 @@ export function MapLibreCyberMap({
 
     const loadTimeout = window.setTimeout(() => {
       if (!styleLoaded && !disposed) {
-        setFallbackReason('OpenFreeMap phản hồi chậm');
-        setUseSvgFallback(true);
+        if (basemapMode === 'openfreemap') {
+          // Gracefully degrade OpenFreeMap -> Carto Dark real streets (still inside MapLibre GL!)
+          setBasemapMode('carto_dark');
+        } else {
+          setFallbackReason('Bản đồ trực tuyến phản hồi chậm');
+          setUseSvgFallback(true);
+        }
       }
-    }, 6500);
+    }, 5500);
 
     const canvas = map.getCanvas();
     const handleContextLost = () => {
@@ -171,10 +241,18 @@ export function MapLibreCyberMap({
     };
     canvas?.addEventListener('webglcontextlost', handleContextLost);
 
-    map.on('error', () => {
-      if (!styleLoaded && !disposed) {
-        setFallbackReason('Không tải được tile OpenFreeMap');
-        setUseSvgFallback(true);
+    map.on('error', (evt) => {
+      if (styleLoaded || disposed) return;
+      const errMsg = String((evt as { error?: { message?: string } })?.error?.message || '');
+      // Ignore non-fatal glyph/sprite/tile abort warnings; only switch basemap on fatal style failure
+      if (
+        basemapMode === 'openfreemap' &&
+        (errMsg.includes('Failed to fetch') ||
+          errMsg.includes('404') ||
+          errMsg.includes('AJAXError') ||
+          errMsg.includes('NetworkError'))
+      ) {
+        setBasemapMode('carto_dark');
       }
     });
 
@@ -183,7 +261,7 @@ export function MapLibreCyberMap({
       window.clearTimeout(loadTimeout);
       if (disposed) return;
 
-      // User 1km / 3km rings source
+      // User 1km / 3km rings + exact centered GPS dot on the SAME GeoJSON coordinate
       map.addSource('xcore-user-rings', {
         type: 'geojson',
         data: userRingsGeoJson,
@@ -194,7 +272,7 @@ export function MapLibreCyberMap({
         type: 'fill',
         source: 'xcore-user-rings',
         filter: ['==', ['get', 'radius'], '3km'],
-        paint: { 'fill-color': '#10b981', 'fill-opacity': 0.04 },
+        paint: { 'fill-color': '#10b981', 'fill-opacity': 0.05 },
       });
       map.addLayer({
         id: 'user-ring-3km-line',
@@ -203,7 +281,7 @@ export function MapLibreCyberMap({
         filter: ['==', ['get', 'radius'], '3km'],
         paint: {
           'line-color': '#10b981',
-          'line-opacity': 0.28,
+          'line-opacity': 0.3,
           'line-width': 1.2,
           'line-dasharray': [4, 4],
         },
@@ -213,7 +291,7 @@ export function MapLibreCyberMap({
         type: 'fill',
         source: 'xcore-user-rings',
         filter: ['==', ['get', 'radius'], '1km'],
-        paint: { 'fill-color': '#10b981', 'fill-opacity': 0.09 },
+        paint: { 'fill-color': '#10b981', 'fill-opacity': 0.1 },
       });
       map.addLayer({
         id: 'user-ring-1km-line',
@@ -222,9 +300,34 @@ export function MapLibreCyberMap({
         filter: ['==', ['get', 'radius'], '1km'],
         paint: {
           'line-color': '#34d399',
-          'line-opacity': 0.55,
+          'line-opacity': 0.6,
           'line-width': 1.5,
           'line-dasharray': [3, 3],
+        },
+      });
+
+      // Exact mathematically centered User GPS dot (locked to ring center)
+      map.addLayer({
+        id: 'user-gps-halo',
+        type: 'circle',
+        source: 'xcore-user-rings',
+        filter: ['==', ['get', 'kind'], 'dot'],
+        paint: {
+          'circle-radius': 14,
+          'circle-color': '#10b981',
+          'circle-opacity': 0.25,
+        },
+      });
+      map.addLayer({
+        id: 'user-gps-dot',
+        type: 'circle',
+        source: 'xcore-user-rings',
+        filter: ['==', ['get', 'kind'], 'dot'],
+        paint: {
+          'circle-radius': 6.5,
+          'circle-color': '#34d399',
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#091016',
         },
       });
 
@@ -266,23 +369,8 @@ export function MapLibreCyberMap({
         layout: {
           'text-field': ['get', 'point_count_abbreviated'],
           'text-size': 12,
-          'text-allow-overlap': true,
         },
-        paint: { 'text-color': '#090d14' },
-      });
-
-      map.addLayer({
-        id: 'venue-selected-halo',
-        type: 'circle',
-        source: 'xcore-venues',
-        filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'selected'], 1]],
-        paint: {
-          'circle-radius': 18,
-          'circle-color': '#38bdf8',
-          'circle-opacity': 0.28,
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#38bdf8',
-        },
+        paint: { 'text-color': '#ffffff' },
       });
 
       map.addLayer({
@@ -291,12 +379,7 @@ export function MapLibreCyberMap({
         source: 'xcore-venues',
         filter: ['!', ['has', 'point_count']],
         paint: {
-          'circle-radius': [
-            'case',
-            ['==', ['get', 'selected'], 1],
-            10,
-            7.5,
-          ],
+          'circle-radius': ['case', ['==', ['get', 'selected'], 1], 11, 8.5],
           'circle-color': [
             'match',
             ['get', 'status'],
@@ -304,59 +387,62 @@ export function MapLibreCyberMap({
             '#f59e0b',
             'community_verified',
             '#0ea5e9',
-            'needs_reverify',
-            '#ef4444',
-            '#94a3b8',
+            '#64748b',
           ],
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#0b1017',
+          'circle-stroke-width': ['case', ['==', ['get', 'selected'], 1], 3, 2],
+          'circle-stroke-color': [
+            'case',
+            ['==', ['get', 'selected'], 1],
+            '#ffffff',
+            '#0b1017',
+          ],
         },
       });
 
-      map.addLayer({
-        id: 'venue-price-label',
-        type: 'symbol',
-        source: 'xcore-venues',
-        minzoom: 12.2,
-        filter: ['!', ['has', 'point_count']],
-        layout: {
-          'text-field': ['concat', ['get', 'priceShort'], ' · ', ['get', 'name']],
-          'text-size': 11,
-          'text-offset': [0, 1.35],
-          'text-anchor': 'top',
-          'text-max-width': 12,
-        },
-        paint: {
-          'text-color': '#e2e8f0',
-          'text-halo-color': '#0b1017',
-          'text-halo-width': 1.6,
-        },
-      });
+      // Only add text symbol layer when vector font glyphs exist (OpenFreeMap); raster style keeps clean crisp dots
+      if (basemapMode === 'openfreemap') {
+        map.addLayer({
+          id: 'venue-price-labels',
+          type: 'symbol',
+          source: 'xcore-venues',
+          filter: ['!', ['has', 'point_count']],
+          layout: {
+            'text-field': ['get', 'priceShort'],
+            'text-size': 11,
+            'text-offset': [0, 1.45],
+            'text-anchor': 'top',
+            'text-allow-overlap': false,
+          },
+          paint: {
+            'text-color': '#f1f5f9',
+            'text-halo-color': '#090e15',
+            'text-halo-width': 1.5,
+          },
+        });
+      }
 
-      map.on('click', 'venue-clusters', (e) => {
+      map.on('click', 'venue-clusters', async (e) => {
         const features = map.queryRenderedFeatures(e.point, {
           layers: ['venue-clusters'],
         });
-        const first = features[0];
-        const clusterId = first?.properties?.cluster_id;
+        const clusterId = features[0]?.properties?.cluster_id;
         const source = map.getSource('xcore-venues') as GeoJSONSource | undefined;
-        if (!source || clusterId === undefined || first.geometry.type !== 'Point') {
-          return;
+        if (!source || clusterId === undefined) return;
+        try {
+          const zoom = await source.getClusterExpansionZoom(Number(clusterId));
+          const geom = features[0].geometry as { coordinates: [number, number] };
+          map.easeTo({
+            center: [geom.coordinates[0], geom.coordinates[1]],
+            zoom,
+            duration: 450,
+          });
+        } catch {
+          // ignore
         }
-        source
-          .getClusterExpansionZoom(Number(clusterId))
-          .then((zoom) => {
-            map.easeTo({
-              center: first.geometry.type === 'Point' ? (first.geometry.coordinates as [number, number]) : regionMeta.center,
-              zoom,
-            });
-          })
-          .catch(() => undefined);
       });
 
       map.on('click', 'venue-points', (e) => {
-        const feature = e.features?.[0];
-        const id = feature?.properties?.id;
+        const id = e.features?.[0]?.properties?.id;
         if (!id) return;
         const found = venuesRef.current.find((v) => v.id === id);
         if (found) onSelectRef.current(found);
@@ -376,6 +462,9 @@ export function MapLibreCyberMap({
       });
 
       map.on('moveend', () => {
+        const c = map.getCenter();
+        initialCenterRef.current = [c.lng, c.lat];
+        initialZoomRef.current = map.getZoom();
         const b = map.getBounds();
         if (b && onViewportRef.current) {
           onViewportRef.current(
@@ -391,13 +480,13 @@ export function MapLibreCyberMap({
       disposed = true;
       window.clearTimeout(loadTimeout);
       canvas?.removeEventListener('webglcontextlost', handleContextLost);
-      userMarkerRef.current?.remove();
-      userMarkerRef.current = null;
+      userLabelMarkerRef.current?.remove();
+      userLabelMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
       setMapReady(false);
     };
-  }, [useSvgFallback]);
+  }, [useSvgFallback, basemapMode]);
 
   // Update GeoJSON venues dynamically
   useEffect(() => {
@@ -407,7 +496,7 @@ export function MapLibreCyberMap({
     src?.setData(geojsonVenues);
   }, [geojsonVenues, mapReady]);
 
-  // Update User GPS 1km/3km Rings & Pulsing Marker
+  // Update User GPS 1km/3km Rings, Exact Dot & Label + Fly smoothly to new GPS coords!
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -416,24 +505,34 @@ export function MapLibreCyberMap({
     ringSrc?.setData(userRingsGeoJson);
 
     if (userCoords) {
-      if (!userMarkerRef.current) {
+      if (!userLabelMarkerRef.current) {
         const el = document.createElement('div');
-        el.className = 'user-gps-marker';
-        el.innerHTML =
-          '<span class="user-gps-pulse"></span><span class="user-gps-core"></span><span class="user-gps-label">Vị trí của tôi</span>';
-        userMarkerRef.current = new Marker({ element: el, anchor: 'center' })
+        el.className = 'user-gps-label-pill';
+        el.textContent = 'Vị trí của tôi';
+        userLabelMarkerRef.current = new Marker({
+          element: el,
+          anchor: 'top',
+          offset: [0, 11],
+        })
           .setLngLat([userCoords.lng, userCoords.lat])
           .addTo(map);
       } else {
-        userMarkerRef.current.setLngLat([userCoords.lng, userCoords.lat]);
+        userLabelMarkerRef.current.setLngLat([userCoords.lng, userCoords.lat]);
       }
-    } else if (userMarkerRef.current) {
-      userMarkerRef.current.remove();
-      userMarkerRef.current = null;
-    }
-  }, [userCoords, userRingsGeoJson, mapReady]);
 
-  // Fly smoothly when region changes
+      // Immediately center map around the user's updated GPS location so surrounding streets load!
+      map.flyTo({
+        center: [userCoords.lng, userCoords.lat],
+        zoom: Math.max(map.getZoom(), 14),
+        duration: 750,
+      });
+    } else if (userLabelMarkerRef.current) {
+      userLabelMarkerRef.current.remove();
+      userLabelMarkerRef.current = null;
+    }
+  }, [userCoords?.lat, userCoords?.lng, userRingsGeoJson, mapReady]);
+
+  // Fly smoothly when user switches administrative region manually
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -472,14 +571,15 @@ export function MapLibreCyberMap({
         {detectWebGLSupport() && (
           <button
             type="button"
-            className="btn btn-secondary btn-sm map-mode-toggle-btn"
+            className="map-mode-toggle-btn"
             onClick={() => {
               setFallbackReason(undefined);
+              setBasemapMode('carto_dark');
               setUseSvgFallback(false);
             }}
           >
             <Layers size={13} />
-            Bật OpenFreeMap 3D/Dark
+            Bật Bản đồ đường phố Dark
           </button>
         )}
       </div>
@@ -489,51 +589,62 @@ export function MapLibreCyberMap({
   return (
     <div
       className="map-canvas maplibre-host"
-      style={{ position: 'relative', overflow: 'hidden', background: '#0e141b' }}
+      id="xcore-maplibre-canvas"
+      role="region"
+      aria-label={`Bản đồ MapLibre khu vực ${regionMeta.name}`}
+      style={{ position: 'relative', overflow: 'hidden', background: '#0b1017' }}
     >
-      <div
-        ref={containerRef}
-        id="xcore-maplibre-canvas"
-        style={{ width: '100%', height: '100%' }}
-      />
+      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
-      <div className="map-engine-badge">
-        OpenFreeMap Dark · {regionMeta.name}
-      </div>
-
-      <div className="map-fab-stack">
-        {onRecenterGps && (
-          <button
-            type="button"
-            id="btn-map-recenter-gps"
-            className="map-fab-btn gps"
-            title="Định vị lại vị trí của tôi"
-            onClick={() => {
-              if (userCoords && mapRef.current) {
-                mapRef.current.flyTo({
-                  center: [userCoords.lng, userCoords.lat],
-                  zoom: 14.3,
-                  duration: 550,
-                });
-              }
-              onRecenterGps();
-            }}
-          >
-            <LocateFixed size={17} />
-          </button>
-        )}
+      {/* Top-Left Clean Status & Basemap Switcher Pill */}
+      <div className="map-status-pill" style={{ pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+        <span>
+          {basemapMode === 'openfreemap'
+            ? `OpenFreeMap Vector · ${regionMeta.shortName}`
+            : `Đường phố Dark · ${regionMeta.shortName}`}
+        </span>
         <button
           type="button"
-          className="map-fab-btn"
-          title="Chuyển sang bản đồ SVG nhẹ (tắt WebGL)"
-          onClick={() => {
-            setFallbackReason('Chế độ nhẹ');
-            setUseSvgFallback(true);
+          style={{
+            background: 'rgba(255,255,255,0.08)',
+            border: '1px solid rgba(255,255,255,0.14)',
+            color: 'inherit',
+            borderRadius: 999,
+            padding: '0.08rem 0.45rem',
+            fontSize: '0.68rem',
+            cursor: 'pointer',
           }}
+          onClick={() =>
+            setBasemapMode((m) => (m === 'carto_dark' ? 'openfreemap' : 'carto_dark'))
+          }
+          title="Chuyển nguồn nền bản đồ"
         >
-          <Layers size={16} />
+          {basemapMode === 'carto_dark' ? 'Vector' : 'Đường nét'}
         </button>
       </div>
+
+      {/* Floating Recenter on User GPS FAB */}
+      {onRecenterGps && (
+        <button
+          type="button"
+          id="btn-map-recenter-gps"
+          className="map-gps-fab"
+          title="Định vị & đưa bản đồ về vị trí GPS của tôi"
+          onClick={() => {
+            if (userCoords && mapRef.current) {
+              mapRef.current.flyTo({
+                center: [userCoords.lng, userCoords.lat],
+                zoom: 14.5,
+                duration: 600,
+              });
+            }
+            onRecenterGps();
+          }}
+        >
+          <LocateFixed size={15} />
+          <span>Vị trí của tôi</span>
+        </button>
+      )}
     </div>
   );
 }
