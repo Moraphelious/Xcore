@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Compass,
@@ -24,10 +24,13 @@ import {
   getRegionMeta,
   xcoreApi,
 } from '../api/client';
-import cyberArenaImg from '../assets/cyber-arena.jpg?inline';
-import miniCyberImg from '../assets/mini-cyber.jpg?inline';
-import netCoImg from '../assets/net-co.jpg?inline';
-import { MapLibreCyberMap } from './MapLibreCyberMap';
+import cyberArenaImg from '../assets/cyber-arena.jpg';
+import miniCyberImg from '../assets/mini-cyber.jpg';
+import netCoImg from '../assets/net-co.jpg';
+
+const MapLibreCyberMap = lazy(() =>
+  import('./MapLibreCyberMap').then((m) => ({ default: m.MapLibreCyberMap }))
+);
 import type {
   AdminRegion,
   CityCode,
@@ -68,7 +71,7 @@ interface CyberMapViewProps {
 type GpsTestMode = 'sim_near' | 'browser_gps' | 'sim_far';
 type DetailTab = 'overview' | 'specs' | 'verify';
 
-export function CyberMapView({
+export const CyberMapView = memo(function CyberMapView({
   pins,
   rules,
   selectedCity,
@@ -605,15 +608,23 @@ export function CyberMapView({
       <div className="map-first-grid">
         {/* Map Canvas FIRST on mobile DOM/visual order */}
         <div className="surface-card map-stage-wrap">
-          <MapLibreCyberMap
-            venues={filteredPins}
-            selectedVenue={selectedPin}
-            selectedCity={selectedCity}
-            regions={regions}
-            userCoords={userCoords}
-            onSelectVenue={handleSelectPin}
-            onRecenterGps={() => void onUpdateGpsLocation()}
-          />
+          <Suspense
+            fallback={
+              <div className="reui-map-skeleton">
+                <span>Đang nạp bản đồ vector MapLibre Dark...</span>
+              </div>
+            }
+          >
+            <MapLibreCyberMap
+              venues={filteredPins}
+              selectedVenue={selectedPin}
+              selectedCity={selectedCity}
+              regions={regions}
+              userCoords={userCoords}
+              onSelectVenue={handleSelectPin}
+              onRecenterGps={() => void onUpdateGpsLocation()}
+            />
+          </Suspense>
         </div>
 
         {/* Compact Nearest-First Venue Cards Column */}
@@ -1246,4 +1257,4 @@ export function CyberMapView({
       )}
     </section>
   );
-}
+});

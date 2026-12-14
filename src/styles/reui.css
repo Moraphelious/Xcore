@@ -309,9 +309,9 @@ body {
   position: sticky;
   top: 0;
   z-index: 35;
-  background: color-mix(in srgb, var(--reui-card) 86%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--reui-card);
   border-bottom: 1px solid var(--reui-border);
+  contain: layout style;
 }
 
 .top-header-inner {
@@ -999,8 +999,63 @@ body {
   }
 
   .mobile-bottom-nav {
-    background: color-mix(in srgb, var(--reui-card) 92%, transparent);
-    backdrop-filter: blur(12px);
+    background: var(--reui-card);
     border-top: 1px solid var(--reui-border);
+    contain: layout style;
   }
 }
+
+/* ============================================================================
+ * INP PERFORMANCE & LANDSCAPE MOBILE POLISH (Zero-blur, Instant Tap, Paint Containment)
+ * ============================================================================ */
+.reui-sidebar {
+  contain: layout style;
+}
+
+.reui-sidebar-item,
+.mobile-nav-item,
+.mobile-nav-fab,
+.btn,
+.filter-chip,
+.chip-btn,
+.reui-icon-btn,
+.region-chip-btn,
+.reui-cmd-trigger {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lfg-card,
+.post-card,
+.venue-mini-card,
+.nearest-venue-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 220px;
+}
+
+.reui-map-skeleton {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--reui-content);
+  color: var(--reui-fg-muted);
+  font-size: 0.84rem;
+}
+
+@media (max-width: 1220px) {
+  .reui-page-sep,
+  .reui-page-sub {
+    display: none;
+  }
+
+  .top-header-inner {
+    padding: 0.48rem 0.9rem;
+    gap: 0.5rem;
+  }
+
+  .reui-cmd-trigger span {
+    display: none;
+  }
+}
+

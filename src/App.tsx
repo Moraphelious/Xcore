@@ -1,4 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   Bug,
@@ -38,18 +47,30 @@ import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CommandPalette } from './components/CommandPalette';
 
+const loadLfgModule = () => import('./components/LfgArenaView');
+const loadPulseModule = () => import('./components/SocialPulseView');
+const loadPassportModule = () => import('./components/GamerPassportView');
+const loadAdminModule = () => import('./components/AdminConsoleView');
+
 const LfgArenaView = lazy(() =>
-  import('./components/LfgArenaView').then((m) => ({ default: m.LfgArenaView }))
+  loadLfgModule().then((m) => ({ default: m.LfgArenaView }))
 );
 const SocialPulseView = lazy(() =>
-  import('./components/SocialPulseView').then((m) => ({ default: m.SocialPulseView }))
+  loadPulseModule().then((m) => ({ default: m.SocialPulseView }))
 );
 const GamerPassportView = lazy(() =>
-  import('./components/GamerPassportView').then((m) => ({ default: m.GamerPassportView }))
+  loadPassportModule().then((m) => ({ default: m.GamerPassportView }))
 );
 const AdminConsoleView = lazy(() =>
-  import('./components/AdminConsoleView').then((m) => ({ default: m.AdminConsoleView }))
+  loadAdminModule().then((m) => ({ default: m.AdminConsoleView }))
 );
+
+function preloadTabChunk(tab: ActiveTab): void {
+  if (tab === 'lfg') void loadLfgModule();
+  else if (tab === 'pulse') void loadPulseModule();
+  else if (tab === 'passport') void loadPassportModule();
+  else if (tab === 'admin') void loadAdminModule();
+}
 
 const DEFAULT_RULES: VerificationRules = {
   MIN_TRUST_SCORE: 180,
@@ -82,7 +103,10 @@ export default function App() {
       return 'dark';
     }
   });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  // Auto-collapse sidebar on landscape phones & compact tablets (<= 1180px) for breathing room
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth <= 1180
+  );
   const [cmdOpen, setCmdOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -105,9 +129,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    tabFromPath(window.location.pathname)
-  );
+  const initialTabFromUrl = useMemo(() => tabFromPath(window.location.pathname), []);
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialTabFromUrl);
+  const [visualTab, setVisualTab] = useState<ActiveTab>(initialTabFromUrl);
+  const [mapMounted, setMapMounted] = useState<boolean>(initialTabFromUrl === 'map');
   const [selectedCity, setSelectedCity] = useState<CityCode>(initialRegionCode);
 
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -180,7 +205,15 @@ export default function App() {
   }, [toast]);
 
   const navigateToTab = useCallback((tab: ActiveTab) => {
-    setActiveTab(tab);
+    setVisualTab(tab);
+    if (tab === 'map') {
+      setMapMounted(true);
+    } else {
+      preloadTabChunk(tab);
+    }
+    startTransition(() => {
+      setActiveTab(tab);
+    });
     const targetPath = tab === 'map' ? '/map' : `/${tab}`;
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
@@ -189,7 +222,12 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setActiveTab(tabFromPath(window.location.pathname));
+      const next = tabFromPath(window.location.pathname);
+      setVisualTab(next);
+      if (next === 'map') setMapMounted(true);
+      startTransition(() => {
+        setActiveTab(next);
+      });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -533,8 +571,9 @@ export default function App() {
   return (
     <div className={`app-shell reui-app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <TopNav
-        activeTab={activeTab}
+        activeTab={visualTab}
         onSelectTab={navigateToTab}
+        onPrefetchTab={preloadTabChunk}
         selectedCity={selectedCity}
         onSelectCity={handleSelectCity}
         regions={regions}
@@ -570,28 +609,30 @@ export default function App() {
           </div>
         ) : (
           <>
-            {activeTab === 'map' && (
-              <ErrorBoundary sectionName="Bản đồ CyberMap" compact>
-                <CyberMapView
-                  pins={pins}
-                  rules={rules}
-                  selectedCity={selectedCity}
-                  onSelectCity={handleSelectCity}
-                  regions={regions}
-                  userCoords={userCoords}
-                  onUpdateGpsLocation={handleUpdateGpsLocation}
-                  updatingGps={updatingGps}
-                  currentGamer={currentGamer}
-                  games={games}
-                  externalOpenAddTick={externalAddVenueTick}
-                  externalSelectedVenueId={externalSelectedVenueId}
-                  onClearExternalSelectedVenue={() => setExternalSelectedVenueId(null)}
-                  onRefreshData={() => loadTabData('map', undefined, undefined, true)}
-                  onCreateLfgAtVenue={handleCreateLfgAtVenue}
-                  onRequireAuth={handleRequireAuth}
-                  onNotify={notify}
-                />
-              </ErrorBoundary>
+            {mapMounted && (
+              <div style={{ display: activeTab === 'map' ? undefined : 'none' }}>
+                <ErrorBoundary sectionName="Bản đồ CyberMap" compact>
+                  <CyberMapView
+                    pins={pins}
+                    rules={rules}
+                    selectedCity={selectedCity}
+                    onSelectCity={handleSelectCity}
+                    regions={regions}
+                    userCoords={userCoords}
+                    onUpdateGpsLocation={handleUpdateGpsLocation}
+                    updatingGps={updatingGps}
+                    currentGamer={currentGamer}
+                    games={games}
+                    externalOpenAddTick={externalAddVenueTick}
+                    externalSelectedVenueId={externalSelectedVenueId}
+                    onClearExternalSelectedVenue={() => setExternalSelectedVenueId(null)}
+                    onRefreshData={() => loadTabData('map', undefined, undefined, true)}
+                    onCreateLfgAtVenue={handleCreateLfgAtVenue}
+                    onRequireAuth={handleRequireAuth}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
+              </div>
             )}
 
             {activeTab === 'lfg' && (
