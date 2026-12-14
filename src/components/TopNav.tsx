@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Bug,
   ChevronLeft,
@@ -25,6 +25,7 @@ export type ActiveTab = 'map' | 'lfg' | 'pulse' | 'passport' | 'admin';
 interface TopNavProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  onPrefetchTab?: (tab: ActiveTab) => void;
   selectedCity: CityCode;
   onSelectCity: (city: CityCode) => void;
   regions: AdminRegion[];
@@ -53,9 +54,10 @@ const PAGE_TITLES: Record<ActiveTab, { title: string; subtitle: string }> = {
   admin: { title: 'Quản Trị Hệ Thống', subtitle: 'RBAC CRUD · Error Tracker · Audit Log' },
 };
 
-export function TopNav({
+export const TopNav = memo(function TopNav({
   activeTab,
   onSelectTab,
+  onPrefetchTab,
   selectedCity,
   onSelectCity,
   regions,
@@ -145,6 +147,7 @@ export function TopNav({
             type="button"
             id="tab-btn-lfg"
             className={`reui-sidebar-item ${activeTab === 'lfg' ? 'active' : ''}`}
+            onPointerEnter={() => onPrefetchTab?.('lfg')}
             onClick={() => onSelectTab('lfg')}
             title="Tìm Team LFG"
           >
@@ -161,6 +164,7 @@ export function TopNav({
             type="button"
             id="tab-btn-pulse"
             className={`reui-sidebar-item ${activeTab === 'pulse' ? 'active' : ''}`}
+            onPointerEnter={() => onPrefetchTab?.('pulse')}
             onClick={() => onSelectTab('pulse')}
             title="Bảng Tin Cộng Đồng"
           >
@@ -172,6 +176,7 @@ export function TopNav({
             type="button"
             id="tab-btn-passport"
             className={`reui-sidebar-item ${activeTab === 'passport' ? 'active' : ''}`}
+            onPointerEnter={() => onPrefetchTab?.('passport')}
             onClick={() => onSelectTab('passport')}
             title="Hồ Sơ Gamer Passport"
           >
@@ -186,6 +191,7 @@ export function TopNav({
                 type="button"
                 id="tab-btn-admin"
                 className={`reui-sidebar-item admin-item ${activeTab === 'admin' ? 'active' : ''}`}
+                onPointerEnter={() => onPrefetchTab?.('admin')}
                 onClick={() => onSelectTab('admin')}
                 title="Quản Trị Hệ Thống"
               >
@@ -535,4 +541,4 @@ export function TopNav({
       )}
     </>
   );
-}
+});
