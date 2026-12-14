@@ -7,21 +7,35 @@ import {
   type GeoJSONSource,
   type StyleSpecification,
 } from 'maplibre-gl';
-import { Layers, LocateFixed } from 'lucide-react';
+import { Compass, Layers, LocateFixed } from 'lucide-react';
 import { getRegionMeta } from '../api/client';
 import type { AdminRegion, CityCode, CyberVenuePin } from '../types/xcore';
+import {
+  VIETNAM_ARCHIPELAGO_GEOJSON,
+  VIETNAM_MAX_BOUNDS,
+  VIETNAM_OVERVIEW_CENTER,
+  VIETNAM_OVERVIEW_ZOOM,
+  VIETNAM_SOVEREIGNTY_LABELS,
+} from '../utils/vietnamSovereigntyData';
 import { detectWebGLSupport, SvgVietnamCartography } from './SvgVietnamCartography';
 
 export const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
 
 /**
- * Reliable real-street dark raster fallback (CartoDB Dark Matter @2x Retina).
- * Shows full Vietnamese street network, alleys (ngõ/hẻm), rivers, and district names
- * around ANY GPS coordinate without vector glyph/sprite 404 failures.
+ * Optional custom Vietnam MapLibre style URL (e.g., VIETMAP Dark or Goong Dark API key).
+ * Set VITE_VIETNAM_MAP_STYLE_URL in Vercel/.env to use a native Vietnamese tile provider.
+ */
+const CUSTOM_VIETNAM_STYLE_URL = (
+  import.meta.env.VITE_VIETNAM_MAP_STYLE_URL as string | undefined
+)?.trim();
+
+/**
+ * Reliable 100% free no-key dark street basemap (CartoDB Dark Matter @2x Retina).
+ * Paired with Vietnam maxBounds, 34 post-07/2025 province labels, and Hoang Sa & Truong Sa sovereignty layers.
  */
 export const CARTO_DARK_RASTER_STYLE: StyleSpecification = {
   version: 8,
-  name: 'Xcore Dark Streets (Carto Retina)',
+  name: 'Xcore Vietnam Dark Streets (Carto Retina)',
   sources: {
     'carto-dark-tiles': {
       type: 'raster',
@@ -33,7 +47,7 @@ export const CARTO_DARK_RASTER_STYLE: StyleSpecification = {
       ],
       tileSize: 256,
       maxzoom: 19,
-      attribution: '© OpenStreetMap contributors © CARTO',
+      attribution: '© OpenStreetMap contributors © CARTO · Bản đồ Việt Nam (34 tỉnh/TP, Hoàng Sa & Trường Sa)',
     },
   },
   layers: [
@@ -56,7 +70,7 @@ export const CARTO_DARK_RASTER_STYLE: StyleSpecification = {
   ],
 };
 
-type BasemapMode = 'openfreemap' | 'carto_dark';
+type BasemapMode = 'vietnam_custom' | 'carto_dark' | 'openfreemap';
 
 interface MapLibreCyberMapProps {
   venues: CyberVenuePin[];
@@ -102,8 +116,12 @@ export function MapLibreCyberMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const userLabelMarkerRef = useRef<Marker | null>(null);
+  const sovereigntyMarkersRef = useRef<Marker[]>([]);
+  const regionMarkersRef = useRef<Marker[]>([]);
   const [mapReady, setMapReady] = useState(false);
-  const [basemapMode, setBasemapMode] = useState<BasemapMode>('carto_dark');
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>(() =>
+    CUSTOM_VIETNAM_STYLE_URL ? 'vietnam_custom' : 'carto_dark'
+  );
   const [useSvgFallback, setUseSvgFallback] = useState(
     () => !detectWebGLSupport()
   );
@@ -118,10 +136,18 @@ export function MapLibreCyberMap({
   const onViewportRef = useRef(onViewportChange);
   onViewportRef.current = onViewportChange;
   const initialCenterRef = useRef<[number, number]>(
-    userCoords ? [userCoords.lng, userCoords.lat] : getRegionMeta(selectedCity !== 'ALL' ? selectedCity : 'HN', regions).center
+    userCoords
+      ? [userCoords.lng, userCoords.lat]
+      : selectedCity === 'ALL'
+        ? VIETNAM_OVERVIEW_CENTER
+        : getRegionMeta(selectedCity, regions).center
   );
   const initialZoomRef = useRef<number>(
-    userCoords ? 14 : getRegionMeta(selectedCity !== 'ALL' ? selectedCity : 'HN', regions).zoom
+    userCoords
+      ? 14
+      : selectedCity === 'ALL'
+        ? VIETNAM_OVERVIEW_ZOOM
+        : getRegionMeta(selectedCity, regions).zoom
   );
 
   const activeRegionCode =
@@ -198,9 +224,11 @@ export function MapLibreCyberMap({
     let disposed = false;
 
     const styleConfig: string | StyleSpecification =
-      basemapMode === 'openfreemap'
-        ? OPENFREEMAP_DARK_STYLE
-        : CARTO_DARK_RASTER_STYLE;
+      basemapMode === 'vietnam_custom' && CUSTOM_VIETNAM_STYLE_URL
+        ? CUSTOM_VIETNAM_STYLE_URL
+        : basemapMode === 'openfreemap'
+          ? OPENFREEMAP_DARK_STYLE
+          : CARTO_DARK_RASTER_STYLE;
 
     let map: MapLibreMap;
     try {
@@ -209,6 +237,10 @@ export function MapLibreCyberMap({
         style: styleConfig,
         center: initialCenterRef.current,
         zoom: initialZoomRef.current,
+        minZoom: 4.3,
+        maxZoom: 18.5,
+        // Strictly bound viewport to Vietnam territory (mainland + Hoang Sa & Truong Sa)
+        maxBounds: VIETNAM_MAX_BOUNDS,
         attributionControl: false,
       });
     } catch {
@@ -222,8 +254,7 @@ export function MapLibreCyberMap({
 
     const loadTimeout = window.setTimeout(() => {
       if (!styleLoaded && !disposed) {
-        if (basemapMode === 'openfreemap') {
-          // Gracefully degrade OpenFreeMap -> Carto Dark real streets (still inside MapLibre GL!)
+        if (basemapMode !== 'carto_dark') {
           setBasemapMode('carto_dark');
         } else {
           setFallbackReason('Bản đồ trực tuyến phản hồi chậm');
@@ -244,9 +275,8 @@ export function MapLibreCyberMap({
     map.on('error', (evt) => {
       if (styleLoaded || disposed) return;
       const errMsg = String((evt as { error?: { message?: string } })?.error?.message || '');
-      // Ignore non-fatal glyph/sprite/tile abort warnings; only switch basemap on fatal style failure
       if (
-        basemapMode === 'openfreemap' &&
+        basemapMode !== 'carto_dark' &&
         (errMsg.includes('Failed to fetch') ||
           errMsg.includes('404') ||
           errMsg.includes('AJAXError') ||
@@ -256,12 +286,85 @@ export function MapLibreCyberMap({
       }
     });
 
+    const syncZoomOverlays = () => {
+      const z = map.getZoom();
+      const showSovereignty = z <= 9.6;
+      const showProvinces = z >= 4.4 && z <= 8.6;
+      for (const m of sovereigntyMarkersRef.current) {
+        m.getElement().style.display = showSovereignty ? '' : 'none';
+      }
+      for (const m of regionMarkersRef.current) {
+        m.getElement().style.display = showProvinces ? '' : 'none';
+      }
+    };
+
     map.on('load', () => {
       styleLoaded = true;
       window.clearTimeout(loadTimeout);
       if (disposed) return;
 
-      // User 1km / 3km rings + exact centered GPS dot on the SAME GeoJSON coordinate
+      // 1. Vietnam Sovereignty Layer: Hoang Sa & Truong Sa Archipelago Zones + Island Points
+      map.addSource('xcore-vn-sovereignty', {
+        type: 'geojson',
+        data: VIETNAM_ARCHIPELAGO_GEOJSON,
+      });
+
+      map.addLayer({
+        id: 'vn-archipelago-zone-fill',
+        type: 'fill',
+        source: 'xcore-vn-sovereignty',
+        maxzoom: 10,
+        filter: ['==', ['get', 'kind'], 'zone'],
+        paint: {
+          'fill-color': '#38bdf8',
+          'fill-opacity': 0.06,
+        },
+      });
+
+      map.addLayer({
+        id: 'vn-archipelago-zone-line',
+        type: 'line',
+        source: 'xcore-vn-sovereignty',
+        maxzoom: 10,
+        filter: ['==', ['get', 'kind'], 'zone'],
+        paint: {
+          'line-color': '#38bdf8',
+          'line-opacity': 0.42,
+          'line-width': 1.2,
+          'line-dasharray': [4, 4],
+        },
+      });
+
+      map.addLayer({
+        id: 'vn-archipelago-islands',
+        type: 'circle',
+        source: 'xcore-vn-sovereignty',
+        maxzoom: 11,
+        filter: ['==', ['get', 'kind'], 'island'],
+        paint: {
+          'circle-radius': 3.5,
+          'circle-color': '#fbbf24',
+          'circle-stroke-width': 1.2,
+          'circle-stroke-color': '#091016',
+        },
+      });
+
+      // Add crisp Vietnamese Sovereignty Labels (Hoàng Sa, Trường Sa, Biển Đông)
+      sovereigntyMarkersRef.current = VIETNAM_SOVEREIGNTY_LABELS.map((item) => {
+        const el = document.createElement('div');
+        el.className =
+          item.kind === 'archipelago'
+            ? 'vn-sovereignty-badge'
+            : 'vn-sea-label';
+        el.innerHTML = item.subtitle
+          ? `<span class="vn-sov-title">★ ${item.title}</span><span class="vn-sov-sub">${item.subtitle}</span>`
+          : `<span>${item.title}</span>`;
+        return new Marker({ element: el, anchor: 'center' })
+          .setLngLat([item.lng, item.lat])
+          .addTo(map);
+      });
+
+      // 2. User 1km / 3km rings + exact centered GPS dot on the SAME GeoJSON coordinate
       map.addSource('xcore-user-rings', {
         type: 'geojson',
         data: userRingsGeoJson,
@@ -306,7 +409,6 @@ export function MapLibreCyberMap({
         },
       });
 
-      // Exact mathematically centered User GPS dot (locked to ring center)
       map.addLayer({
         id: 'user-gps-halo',
         type: 'circle',
@@ -331,7 +433,7 @@ export function MapLibreCyberMap({
         },
       });
 
-      // Venues GeoJSON clustered source
+      // 3. Venues GeoJSON clustered source
       map.addSource('xcore-venues', {
         type: 'geojson',
         data: geojsonVenues,
@@ -399,8 +501,7 @@ export function MapLibreCyberMap({
         },
       });
 
-      // Only add text symbol layer when vector font glyphs exist (OpenFreeMap); raster style keeps clean crisp dots
-      if (basemapMode === 'openfreemap') {
+      if (basemapMode === 'openfreemap' || basemapMode === 'vietnam_custom') {
         map.addLayer({
           id: 'venue-price-labels',
           type: 'symbol',
@@ -461,10 +562,12 @@ export function MapLibreCyberMap({
         map.getCanvas().style.cursor = '';
       });
 
+      map.on('zoom', syncZoomOverlays);
       map.on('moveend', () => {
         const c = map.getCenter();
         initialCenterRef.current = [c.lng, c.lat];
         initialZoomRef.current = map.getZoom();
+        syncZoomOverlays();
         const b = map.getBounds();
         if (b && onViewportRef.current) {
           onViewportRef.current(
@@ -473,6 +576,7 @@ export function MapLibreCyberMap({
         }
       });
 
+      syncZoomOverlays();
       setMapReady(true);
     });
 
@@ -482,11 +586,45 @@ export function MapLibreCyberMap({
       canvas?.removeEventListener('webglcontextlost', handleContextLost);
       userLabelMarkerRef.current?.remove();
       userLabelMarkerRef.current = null;
+      for (const m of sovereigntyMarkersRef.current) m.remove();
+      sovereigntyMarkersRef.current = [];
+      for (const m of regionMarkersRef.current) m.remove();
+      regionMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
       setMapReady(false);
     };
   }, [useSvgFallback, basemapMode]);
+
+  // Render 34 Post-07/2025 Administrative Region Labels when zoomed out (zoom 4.4–8.6)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    for (const m of regionMarkersRef.current) m.remove();
+    regionMarkersRef.current = [];
+
+    const z = map.getZoom();
+    const showProvinces = z >= 4.4 && z <= 8.6;
+
+    regionMarkersRef.current = regions.map((r) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = `vn-province-chip ${r.has_curated_pack ? 'curated' : ''}`;
+      el.textContent = r.short_name;
+      el.title = `${r.name} (Địa giới hành chính mới 34 tỉnh/TP)`;
+      el.style.display = showProvinces ? '' : 'none';
+      el.addEventListener('click', () => {
+        map.flyTo({
+          center: [r.center_lng, r.center_lat],
+          zoom: Math.max(r.default_zoom || 11.5, 11.5),
+          duration: 650,
+        });
+      });
+      return new Marker({ element: el, anchor: 'center' })
+        .setLngLat([r.center_lng, r.center_lat])
+        .addTo(map);
+    });
+  }, [regions, mapReady]);
 
   // Update GeoJSON venues dynamically
   useEffect(() => {
@@ -496,7 +634,7 @@ export function MapLibreCyberMap({
     src?.setData(geojsonVenues);
   }, [geojsonVenues, mapReady]);
 
-  // Update User GPS 1km/3km Rings, Exact Dot & Label + Fly smoothly to new GPS coords!
+  // Update User GPS 1km/3km Rings, Exact Dot & Label + Fly smoothly to new GPS coords
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -520,7 +658,6 @@ export function MapLibreCyberMap({
         userLabelMarkerRef.current.setLngLat([userCoords.lng, userCoords.lat]);
       }
 
-      // Immediately center map around the user's updated GPS location so surrounding streets load!
       map.flyTo({
         center: [userCoords.lng, userCoords.lat],
         zoom: Math.max(map.getZoom(), 14),
@@ -532,16 +669,24 @@ export function MapLibreCyberMap({
     }
   }, [userCoords?.lat, userCoords?.lng, userRingsGeoJson, mapReady]);
 
-  // Fly smoothly when user switches administrative region manually
+  // Fly smoothly when user switches administrative region manually (or selects ALL = Vietnam overview)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    if (selectedCity === 'ALL') {
+      map.flyTo({
+        center: VIETNAM_OVERVIEW_CENTER,
+        zoom: VIETNAM_OVERVIEW_ZOOM,
+        duration: 700,
+      });
+      return;
+    }
     map.flyTo({
       center: regionMeta.center,
       zoom: regionMeta.zoom,
       duration: 650,
     });
-  }, [regionMeta.center[0], regionMeta.center[1], regionMeta.zoom, mapReady]);
+  }, [selectedCity, regionMeta.center[0], regionMeta.center[1], regionMeta.zoom, mapReady]);
 
   // Ease gently toward selected venue
   useEffect(() => {
@@ -554,6 +699,14 @@ export function MapLibreCyberMap({
       duration: 450,
     });
   }, [selectedVenue?.id, mapReady]);
+
+  const handleZoomToVietnamOverview = () => {
+    mapRef.current?.flyTo({
+      center: VIETNAM_OVERVIEW_CENTER,
+      zoom: VIETNAM_OVERVIEW_ZOOM,
+      duration: 750,
+    });
+  };
 
   if (useSvgFallback) {
     return (
@@ -574,12 +727,12 @@ export function MapLibreCyberMap({
             className="map-mode-toggle-btn"
             onClick={() => {
               setFallbackReason(undefined);
-              setBasemapMode('carto_dark');
+              setBasemapMode(CUSTOM_VIETNAM_STYLE_URL ? 'vietnam_custom' : 'carto_dark');
               setUseSvgFallback(false);
             }}
           >
             <Layers size={13} />
-            Bật Bản đồ đường phố Dark
+            Bật Bản đồ Việt Nam Dark
           </button>
         )}
       </div>
@@ -591,35 +744,46 @@ export function MapLibreCyberMap({
       className="map-canvas maplibre-host"
       id="xcore-maplibre-canvas"
       role="region"
-      aria-label={`Bản đồ MapLibre khu vực ${regionMeta.name}`}
+      aria-label={`Bản đồ Việt Nam khu vực ${selectedCity === 'ALL' ? 'Toàn quốc (34 tỉnh/TP, Hoàng Sa & Trường Sa)' : regionMeta.name}`}
       style={{ position: 'relative', overflow: 'hidden', background: '#0b1017' }}
     >
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
       {/* Top-Left Clean Status & Basemap Switcher Pill */}
-      <div className="map-status-pill" style={{ pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+      <div
+        className="map-status-pill"
+        style={{
+          pointerEvents: 'auto',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.45rem',
+        }}
+      >
         <span>
-          {basemapMode === 'openfreemap'
-            ? `OpenFreeMap Vector · ${regionMeta.shortName}`
-            : `Đường phố Dark · ${regionMeta.shortName}`}
+          {basemapMode === 'vietnam_custom'
+            ? `Bản đồ VN · ${selectedCity === 'ALL' ? 'Toàn quốc' : regionMeta.shortName}`
+            : basemapMode === 'openfreemap'
+              ? `VN Vector · ${selectedCity === 'ALL' ? 'Toàn quốc' : regionMeta.shortName}`
+              : `VN Dark · ${selectedCity === 'ALL' ? 'Toàn quốc' : regionMeta.shortName}`}
         </span>
         <button
           type="button"
-          style={{
-            background: 'rgba(255,255,255,0.08)',
-            border: '1px solid rgba(255,255,255,0.14)',
-            color: 'inherit',
-            borderRadius: 999,
-            padding: '0.08rem 0.45rem',
-            fontSize: '0.68rem',
-            cursor: 'pointer',
-          }}
+          className="map-mini-pill-btn"
+          onClick={handleZoomToVietnamOverview}
+          title="Thu nhỏ toàn cảnh Việt Nam (34 tỉnh/TP, Hoàng Sa & Trường Sa)"
+        >
+          <Compass size={11} />
+          Toàn cảnh VN
+        </button>
+        <button
+          type="button"
+          className="map-mini-pill-btn"
           onClick={() =>
             setBasemapMode((m) => (m === 'carto_dark' ? 'openfreemap' : 'carto_dark'))
           }
           title="Chuyển nguồn nền bản đồ"
         >
-          {basemapMode === 'carto_dark' ? 'Vector' : 'Đường nét'}
+          {basemapMode === 'carto_dark' ? 'Vector' : 'Đường phố'}
         </button>
       </div>
 

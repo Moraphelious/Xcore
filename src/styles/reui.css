@@ -1072,4 +1072,86 @@ body {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
+.map-mini-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.1rem 0.48rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.map-mini-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.vn-sovereignty-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.22rem 0.55rem;
+  border-radius: 8px;
+  background: rgba(9, 14, 23, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.vn-sov-title {
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vn-sov-sub {
+  color: #7dd3fc;
+  font-size: 0.62rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vn-sea-label {
+  color: rgba(125, 211, 252, 0.55);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.vn-province-chip {
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(12, 16, 23, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(241, 245, 249, 0.86);
+  font-size: 0.65rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.vn-province-chip.curated {
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+}
+
+.vn-province-chip:hover {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #10b981;
+}
+
+
 
