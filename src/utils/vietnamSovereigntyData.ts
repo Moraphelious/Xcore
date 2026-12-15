@@ -1,15 +1,21 @@
 /**
  * Vietnam Sovereignty & Post-07/2025 34-Province Cartography Data
- * Locks map viewport to Vietnam territory including Hoang Sa & Truong Sa archipelagos.
+ * Loads simplified real 34-province GeoJSON (including Hoang Sa & Truong Sa archipelagos)
+ * plus an inverted foreign-territory mask so the map displays strictly Vietnam without any API key.
  */
 
 export const VIETNAM_MAX_BOUNDS: [[number, number], [number, number]] = [
-  [101.2, 6.2], // Southwest (Gulf of Thailand / Ca Mau)
-  [118.6, 24.2], // Northeast (Ha Giang / Hoang Sa / Truong Sa)
+  [100.8, 6.2], // Southwest (Gulf of Thailand / Ca Mau)
+  [119.0, 24.4], // Northeast (Tuyen Quang / Hoang Sa / Truong Sa)
 ];
 
-export const VIETNAM_OVERVIEW_CENTER: [number, number] = [108.9, 15.4];
-export const VIETNAM_OVERVIEW_ZOOM = 4.9;
+export const VIETNAM_FIT_BOUNDS: [[number, number], [number, number]] = [
+  [101.8, 7.2],
+  [118.0, 23.6],
+];
+
+export const VIETNAM_OVERVIEW_CENTER: [number, number] = [109.2, 15.4];
+export const VIETNAM_OVERVIEW_ZOOM = 4.6;
 
 export interface SovereigntyLabel {
   id: string;
@@ -40,7 +46,7 @@ export const VIETNAM_SOVEREIGNTY_LABELS: SovereigntyLabel[] = [
   {
     id: 'bien-dong',
     title: 'BIỂN ĐÔNG',
-    lng: 112.4,
+    lng: 112.3,
     lat: 13.3,
     kind: 'sea',
   },
@@ -70,7 +76,7 @@ export const VIETNAM_ARCHIPELAGO_GEOJSON = {
     // Archipelago boundary zones (Hoàng Sa & Trường Sa)
     {
       type: 'Feature' as const,
-      properties: { kind: 'zone', name: 'Quần đảo Hoàng Sa (Việt Nam)' },
+      properties: { kind: 'zone', name: 'Quần đảo Hoàng Sa (TP. Đà Nẵng · Việt Nam)' },
       geometry: {
         type: 'Polygon' as const,
         coordinates: [buildEllipsePolygon(112.18, 16.53, 1.35, 0.95)],
@@ -78,10 +84,10 @@ export const VIETNAM_ARCHIPELAGO_GEOJSON = {
     },
     {
       type: 'Feature' as const,
-      properties: { kind: 'zone', name: 'Quần đảo Trường Sa (Việt Nam)' },
+      properties: { kind: 'zone', name: 'Quần đảo Trường Sa (Khánh Hòa · Việt Nam)' },
       geometry: {
         type: 'Polygon' as const,
-        coordinates: [buildEllipsePolygon(114.22, 9.85, 2.25, 1.95)],
+        coordinates: [buildEllipsePolygon(114.22, 9.85, 2.35, 2.05)],
       },
     },
     // Representative Hoang Sa islands
@@ -113,3 +119,56 @@ export const VIETNAM_ARCHIPELAGO_GEOJSON = {
     })),
   ],
 };
+
+export interface VietnamProvinceFeature {
+  type: 'Feature';
+  properties: {
+    code: string;
+    ma: string;
+    name: string;
+    sapNhap: string;
+    soXa: number;
+  };
+  geometry: {
+    type: 'MultiPolygon' | 'Polygon';
+    coordinates: number[][][][] | number[][][];
+  };
+}
+
+export interface VietnamProvincesCollection {
+  type: 'FeatureCollection';
+  features: VietnamProvinceFeature[];
+}
+
+export interface VietnamMaskCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: { role: string };
+    geometry: {
+      type: 'MultiPolygon' | 'Polygon';
+      coordinates: number[][][][] | number[][][];
+    };
+  }>;
+}
+
+let cachedProvincesPromise: Promise<VietnamProvincesCollection | null> | null = null;
+let cachedMaskPromise: Promise<VietnamMaskCollection | null> | null = null;
+
+export function fetchVietnamProvincesGeoJson(): Promise<VietnamProvincesCollection | null> {
+  if (!cachedProvincesPromise) {
+    cachedProvincesPromise = fetch('/geo/vietnam_34_provinces.geojson')
+      .then((r) => (r.ok ? (r.json() as Promise<VietnamProvincesCollection>) : null))
+      .catch(() => null);
+  }
+  return cachedProvincesPromise;
+}
+
+export function fetchVietnamMaskGeoJson(): Promise<VietnamMaskCollection | null> {
+  if (!cachedMaskPromise) {
+    cachedMaskPromise = fetch('/geo/vietnam_mask.geojson')
+      .then((r) => (r.ok ? (r.json() as Promise<VietnamMaskCollection>) : null))
+      .catch(() => null);
+  }
+  return cachedMaskPromise;
+}
