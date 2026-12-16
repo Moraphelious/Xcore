@@ -497,8 +497,22 @@ venuesRouter.post('/', async (req, res) => {
       primaryZone,
     } = req.body;
 
-    if (!name || !cityCode || !districtName || !streetAddress || lat == null || lng == null) {
-      res.status(400).json({ error: 'Vui lòng điền đầy đủ tên quán, địa chỉ và vị trí ghim trên bản đồ.' });
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    const resolvedDistrict = String(districtName || wardName || 'Trung tâm').trim();
+
+    if (
+      !name ||
+      !cityCode ||
+      !streetAddress ||
+      lat == null ||
+      lng == null ||
+      !Number.isFinite(numLat) ||
+      !Number.isFinite(numLng) ||
+      Math.abs(numLat) > 90 ||
+      Math.abs(numLng) > 180
+    ) {
+      res.status(400).json({ error: 'Vui lòng điền tên quán, địa chỉ và chấm ghim vị trí hợp lệ trên bản đồ.' });
       return;
     }
 
@@ -510,7 +524,7 @@ venuesRouter.post('/', async (req, res) => {
        FROM cyber_venues
        WHERE ST_DWithin(location, ST_SetSRID(ST_MakePoint($1::float8, $2::float8), 4326)::geography, 45)
        LIMIT 1`,
-      [Number(lng), Number(lat)]
+      [numLng, numLat]
     );
 
     if (dupCheck.rowCount && dupCheck.rowCount > 0) {
@@ -558,15 +572,15 @@ venuesRouter.post('/', async (req, res) => {
         String(name).trim(),
         venueScale || 'net_co',
         String(cityCode).trim().toUpperCase(),
-        String(districtName).trim(),
-        String(districtName).trim(),
+        resolvedDistrict,
+        resolvedDistrict,
         String(wardName || '').trim(),
         String(streetAddress).trim(),
         alleyAccessType || 'ngo_xe_may',
         String(alleyLandmarkNote || '').trim(),
         String(parkingNote || 'Có chỗ để xe máy cho khách').trim(),
-        Number(lng),
-        Number(lat),
+        numLng,
+        numLat,
         Number(totalPcs || 30),
         Number(minPriceVnd || 8000),
         Number(maxPriceVnd || 14000),
