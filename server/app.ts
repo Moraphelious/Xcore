@@ -15,6 +15,7 @@ import { authRouter } from './routes/auth.js';
 import { adminRouter } from './routes/admin.js';
 import { regionsRouter } from './routes/regions.js';
 import { telemetryRouter } from './routes/telemetry.js';
+import { geoRouter } from './routes/geo.js';
 
 dotenv.config();
 
@@ -62,6 +63,7 @@ apiApp.use(attachSessionUser);
 
 apiApp.use('/api/auth', authRouter);
 apiApp.use('/api/regions', regionsRouter);
+apiApp.use('/api/geo', geoRouter);
 apiApp.use('/api/telemetry', telemetryRouter);
 apiApp.use('/api/admin', adminRouter);
 apiApp.use('/api/venues', venuesRouter);

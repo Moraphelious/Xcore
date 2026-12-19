@@ -9,7 +9,7 @@ import {
   type GeoJSONSource,
   type StyleSpecification,
 } from 'maplibre-gl';
-import { Compass, Layers, LocateFixed } from 'lucide-react';
+import { Compass, Crosshair, Layers, LocateFixed } from 'lucide-react';
 import { getRegionMeta } from '../api/client';
 import type { AdminRegion, CityCode, CyberVenuePin } from '../types/xcore';
 import {
@@ -146,6 +146,9 @@ interface MapLibreCyberMapProps {
   onSelectVenue: (venue: CyberVenuePin) => void;
   onRecenterGps?: () => void;
   onViewportChange?: (bboxString: string) => void;
+  pickingMode?: boolean;
+  onPickLocation?: (lat: number, lng: number) => void;
+  onCancelPick?: () => void;
 }
 
 function buildCirclePolygon(
@@ -177,6 +180,9 @@ export function MapLibreCyberMap({
   onSelectVenue,
   onRecenterGps,
   onViewportChange,
+  pickingMode = false,
+  onPickLocation,
+  onCancelPick,
 }: MapLibreCyberMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -203,6 +209,10 @@ export function MapLibreCyberMap({
   onSelectRef.current = onSelectVenue;
   const onViewportRef = useRef(onViewportChange);
   onViewportRef.current = onViewportChange;
+  const pickingModeRef = useRef(pickingMode);
+  pickingModeRef.current = pickingMode;
+  const onPickRef = useRef(onPickLocation);
+  onPickRef.current = onPickLocation;
   const selectedCityRef = useRef(selectedCity);
   selectedCityRef.current = selectedCity;
   const hasFittedInitialCameraRef = useRef(false);
@@ -247,7 +257,7 @@ export function MapLibreCyberMap({
           id: v.id,
           name: v.name,
           status: v.verification_status,
-          priceShort: `${Math.round(v.min_price_vnd / 1000)}k/h`,
+          priceShort: v.min_price_vnd > 0 ? `${Math.round(v.min_price_vnd / 1000)}k/h` : '',
           selected: selectedVenue?.id === v.id ? 1 : 0,
         },
         geometry: {
@@ -715,6 +725,7 @@ export function MapLibreCyberMap({
       });
 
       map.on('click', 'venue-clusters', async (e) => {
+        if (pickingModeRef.current) return;
         const features = map.queryRenderedFeatures(e.point, {
           layers: ['venue-clusters'],
         });
@@ -735,6 +746,7 @@ export function MapLibreCyberMap({
       });
 
       map.on('click', 'venue-points', (e) => {
+        if (pickingModeRef.current) return;
         const id = e.features?.[0]?.properties?.id;
         if (!id) return;
         const found = venuesRef.current.find((v) => v.id === id);
@@ -742,7 +754,7 @@ export function MapLibreCyberMap({
       });
 
       map.on('mousemove', 'vn-34-provinces-fill', (e) => {
-        if (map.getZoom() >= 9.5) return;
+        if (pickingModeRef.current || map.getZoom() >= 9.5) return;
         const props = e.features?.[0]?.properties;
         if (!props?.name) return;
         setHoveredProvince({
@@ -757,7 +769,7 @@ export function MapLibreCyberMap({
       });
 
       map.on('click', 'vn-34-provinces-fill', (e) => {
-        if (map.getZoom() >= 9.5) return;
+        if (pickingModeRef.current || map.getZoom() >= 9.5) return;
         const hitVenue = map.queryRenderedFeatures(e.point, {
           layers: ['venue-points', 'venue-clusters'],
         });
@@ -777,17 +789,25 @@ export function MapLibreCyberMap({
         }
       });
 
+      map.on('click', (e) => {
+        if (!pickingModeRef.current || !onPickRef.current) return;
+        onPickRef.current(
+          Number(e.lngLat.lat.toFixed(6)),
+          Number(e.lngLat.lng.toFixed(6))
+        );
+      });
+
       map.on('mouseenter', 'venue-clusters', () => {
-        map.getCanvas().style.cursor = 'pointer';
+        if (!pickingModeRef.current) map.getCanvas().style.cursor = 'pointer';
       });
       map.on('mouseleave', 'venue-clusters', () => {
-        map.getCanvas().style.cursor = '';
+        map.getCanvas().style.cursor = pickingModeRef.current ? 'crosshair' : '';
       });
       map.on('mouseenter', 'venue-points', () => {
-        map.getCanvas().style.cursor = 'pointer';
+        if (!pickingModeRef.current) map.getCanvas().style.cursor = 'pointer';
       });
       map.on('mouseleave', 'venue-points', () => {
-        map.getCanvas().style.cursor = '';
+        map.getCanvas().style.cursor = pickingModeRef.current ? 'crosshair' : '';
       });
 
       map.on('zoom', syncZoomOverlays);
@@ -970,6 +990,18 @@ export function MapLibreCyberMap({
     });
   }, [selectedVenue?.id, mapReady]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.getCanvas().style.cursor = pickingMode ? 'crosshair' : '';
+    if (pickingMode && basemapMode === 'esri_dark') {
+      // Optionally keep user basemap or zoom in subtly when low zoom
+      if (map.getZoom() < 11) {
+        map.easeTo({ zoom: 13.5, duration: 400 });
+      }
+    }
+  }, [pickingMode, mapReady, basemapMode]);
+
   const handleZoomToVietnamOverview = () => {
     mapRef.current?.fitBounds(VIETNAM_FIT_BOUNDS, {
       padding: { top: 48, bottom: 48, left: 16, right: 16 },
@@ -1058,8 +1090,27 @@ export function MapLibreCyberMap({
         </button>
       </div>
 
+      {/* Full-map crosshair picking prompt when user picks location directly on CyberMap */}
+      {pickingMode && (
+        <div className="map-pick-banner" role="status">
+          <span className="map-pick-banner-text">
+            <Crosshair size={15} />
+            Chạm vào đúng vị trí quán nét trên bản đồ để lấy tọa độ &amp; địa chỉ
+          </span>
+          {onCancelPick && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={onCancelPick}
+            >
+              Quay lại form
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Interactive 34-Province Post-07/2025 Info Pill when inspecting country overview */}
-      {hoveredProvince && (
+      {hoveredProvince && !pickingMode && (
         <div className="vn-province-hover-card" role="status">
           <strong>{hoveredProvince.name}</strong>
           <span>

@@ -491,7 +491,71 @@ export const xcoreApi = {
           body: JSON.stringify(payload),
         }
       ),
+
+    geo: {
+      search: (q: string) =>
+        requestJson<{
+          results: Array<{
+            placeId: number;
+            lat: number;
+            lng: number;
+            label: string;
+            displayName: string;
+            streetAddress: string;
+            districtName: string;
+            wardName: string;
+            cityCode: string;
+            cityName: string;
+          }>;
+        }>(`/geo/search?q=${encodeURIComponent(q)}`),
+
+      reverse: (lat: number, lng: number) =>
+        requestJson<{
+          lat: number;
+          lng: number;
+          cityCode: string;
+          cityName: string;
+          districtName: string;
+          wardName: string;
+          streetAddress: string;
+          displayName: string;
+        }>(`/geo/reverse?lat=${lat}&lng=${lng}`),
+
+      parseMapsLink: (input: string) =>
+        requestJson<{
+          lat: number;
+          lng: number;
+          suggestedName: string | null;
+          cityCode: string;
+          cityName: string;
+          districtName: string;
+          wardName: string;
+          streetAddress: string;
+          displayName: string;
+        }>('/geo/parse-maps-link', {
+          method: 'POST',
+          body: JSON.stringify({ input }),
+        }),
+    },
   };
+
+export function haversineMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export function buildGoogleMapsDirectionsUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;

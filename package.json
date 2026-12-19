@@ -12,6 +12,7 @@
     "db:down": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d",
     "db:init-cloud": "tsx server/initCloudDb.ts",
+    "db:import-hanoi": "tsx server/importHanoiRealVenues.ts",
     "test:postgis": "tsx server/verifyPostgisEngine.ts",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
