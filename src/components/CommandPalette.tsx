@@ -272,7 +272,9 @@ export function CommandPalette({
                       <span className="reui-cmd-row-sub">{v.district_name}</span>
                     </div>
                     <span className="mono reui-cmd-row-meta">
-                      {Math.round((v.min_price_vnd ?? 10000) / 1000)}k/h
+                      {v.min_price_vnd && v.min_price_vnd > 0
+                        ? `${Math.round(v.min_price_vnd / 1000)}k/h`
+                        : 'Chưa rõ giá'}
                     </span>
                   </button>
                 ))}

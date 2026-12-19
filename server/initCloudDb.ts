@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool } from './db.js';
+import { importHanoiRealVenues } from './importHanoiRealVenues.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -18,6 +19,7 @@ async function initCloudDatabase() {
     await client.query('BEGIN');
     await client.query(schemaSql);
     await client.query(seedSql);
+    await importHanoiRealVenues(client);
     await client.query('COMMIT');
 
     const res = await client.query(

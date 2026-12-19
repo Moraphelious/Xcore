@@ -176,7 +176,7 @@ export const CyberMapView = memo(function CyberMapView({
       if (alleyFilter !== 'ALL' && v.alley_access_type !== alleyFilter) {
         return false;
       }
-      if (cheapOnly && v.min_price_vnd > 12000) return false;
+      if (cheapOnly && (v.min_price_vnd <= 0 || v.min_price_vnd > 12000)) return false;
       if (is24hOnly && !v.is_24h) return false;
       if (mobileLoungeOnly && !v.has_mobile_wifi_lounge) return false;
 
@@ -298,7 +298,10 @@ export const CyberMapView = memo(function CyberMapView({
         userLng: coords.lng,
         requireStrictGps,
         hasPhotoProof,
-        priceConfirmedVnd: selectedVenueDetail.min_price_vnd,
+        priceConfirmedVnd:
+          selectedVenueDetail.min_price_vnd > 0
+            ? selectedVenueDetail.min_price_vnd
+            : undefined,
         comment:
           verifyComment.trim() ||
           (requireStrictGps
@@ -596,7 +599,9 @@ export const CyberMapView = memo(function CyberMapView({
                   <div className="venue-card-top">
                     <h3 className="compact-venue-title">{venue.name}</h3>
                     <span className="venue-price-tag">
-                      {formatVnd(venue.min_price_vnd)}/h
+                      {venue.min_price_vnd > 0
+                        ? `${formatVnd(venue.min_price_vnd)}/h`
+                        : 'Chưa rõ giá'}
                     </span>
                   </div>
 
@@ -626,7 +631,8 @@ export const CyberMapView = memo(function CyberMapView({
 
                   <div className="compact-venue-actions">
                     <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                      {SCALE_LABELS[venue.venue_scale]} · {venue.total_pcs} máy
+                      {SCALE_LABELS[venue.venue_scale]}
+                      {venue.total_pcs > 0 ? ` · ${venue.total_pcs} máy` : ''}
                     </span>
                     <a
                       href={buildGoogleMapsDirectionsUrl(venue.lat, venue.lng)}
@@ -732,11 +738,13 @@ export const CyberMapView = memo(function CyberMapView({
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
                       {ALLEY_LABELS[selectedVenueDetail.alley_access_type]} ·{' '}
-                      {selectedVenueDetail.alley_landmark_note || (loadingDetail ? 'Đang tải hướng dẫn tìm ngõ...' : 'Chưa có mô tả chi tiết ngõ.')}
+                      {selectedVenueDetail.alley_landmark_note || (loadingDetail ? 'Đang tải thông tin chi tiết...' : 'Chưa có mô tả chi tiết ngõ.')}
                     </div>
-                    <div style={{ fontSize: '0.76rem', color: 'hsl(158 70% 62%)', marginTop: '0.25rem' }}>
-                      Gửi xe: {selectedVenueDetail.parking_note}
-                    </div>
+                    {selectedVenueDetail.parking_note && (
+                      <div style={{ fontSize: '0.76rem', color: 'hsl(158 70% 62%)', marginTop: '0.25rem' }}>
+                        Gửi xe: {selectedVenueDetail.parking_note}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -775,18 +783,19 @@ export const CyberMapView = memo(function CyberMapView({
                   <div className="info-box-subtle" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        Giá từ — Combo đêm
+                        Giá giờ chơi
                       </div>
                       <strong className="mono" style={{ color: 'hsl(158 72% 62%)' }}>
-                        {formatVnd(selectedVenueDetail.min_price_vnd)} –{' '}
-                        {formatVnd(selectedVenueDetail.max_price_vnd)}/h
+                        {selectedVenueDetail.min_price_vnd > 0
+                          ? `${formatVnd(selectedVenueDetail.min_price_vnd)} – ${formatVnd(selectedVenueDetail.max_price_vnd)}/h`
+                          : 'Chưa cập nhật giá (Cần cộng đồng xác nhận)'}
                       </strong>
                     </div>
-                    {selectedVenueDetail.night_combo_vnd && (
+                    {selectedVenueDetail.night_combo_vnd ? (
                       <span className="mini-meta-pill">
                         Đêm {formatVnd(selectedVenueDetail.night_combo_vnd)}
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
                   {loadingDetail && selectedVenueDetail.zones.length === 0 ? (
@@ -795,26 +804,44 @@ export const CyberMapView = memo(function CyberMapView({
                     </p>
                   ) : selectedVenueDetail.zones.length === 0 ? (
                     <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                      Chưa cập nhật chi tiết từng khu vực máy.
+                      Chưa cập nhật cấu hình máy chi tiết.
                     </p>
                   ) : (
-                    selectedVenueDetail.zones.map((z) => (
-                      <div key={z.id} className="zone-spec-row">
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <strong style={{ fontSize: '0.86rem' }}>{z.zone_name}</strong>
-                          <span className="mono" style={{ color: 'hsl(158 72% 62%)', fontWeight: 700 }}>
-                            {formatVnd(z.price_per_hour_vnd)}/h
-                          </span>
+                    selectedVenueDetail.zones.map((z) => {
+                      const hwSummary = [
+                        z.cpu_spec,
+                        z.gpu_spec,
+                        z.monitor_hz > 0 ? `${z.monitor_hz}Hz` : '',
+                        z.monitor_spec && !z.cpu_spec ? z.monitor_spec : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      return (
+                        <div key={z.id} className="zone-spec-row">
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <strong style={{ fontSize: '0.86rem' }}>{z.zone_name}</strong>
+                            <span className="mono" style={{ color: 'hsl(158 72% 62%)', fontWeight: 700 }}>
+                              {z.price_per_hour_vnd > 0
+                                ? `${formatVnd(z.price_per_hour_vnd)}/h`
+                                : 'Chưa rõ giá'}
+                            </span>
+                          </div>
+                          {hwSummary && (
+                            <div style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                              <Cpu size={12} style={{ display: 'inline', marginRight: 4 }} />
+                              {hwSummary}
+                            </div>
+                          )}
+                          {(z.gear_spec || z.pc_count > 0) && (
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {[z.gear_spec, z.pc_count > 0 ? `${z.pc_count} máy` : '']
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
                         </div>
-                        <div style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                          <Cpu size={12} style={{ display: 'inline', marginRight: 4 }} />
-                          {z.cpu_spec} · {z.gpu_spec} · {z.monitor_hz}Hz
-                        </div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                          {z.gear_spec} ({z.pc_count} máy)
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
 
                   {selectedVenueDetail.amenities.length > 0 && (

@@ -116,7 +116,9 @@ export function LfgArenaView({
       setGameSlug(suggestedGame);
       setTitle(`Hẹn lập team chiến tại ${preselectedVenue.name}`);
       setNote(
-        `Tập trung tại ${preselectedVenue.name} (${preselectedVenue.district_name}), giá từ ${formatVnd(preselectedVenue.min_price_vnd)}/h.`
+        preselectedVenue.min_price_vnd > 0
+          ? `Tập trung tại ${preselectedVenue.name} (${preselectedVenue.district_name}), giá từ ${formatVnd(preselectedVenue.min_price_vnd)}/h.`
+          : `Tập trung tại ${preselectedVenue.name} (${preselectedVenue.district_name}).`
       );
       setShowCreateModal(true);
       onClearPreselectedVenue();
@@ -786,7 +788,8 @@ export function LfgArenaView({
                 >
                   {venues.map((v) => (
                     <option key={v.id} value={v.id}>
-                      [{v.city_code}] {v.name} — {formatVnd(v.min_price_vnd)}/h (
+                      [{v.city_code}] {v.name} —{' '}
+                      {v.min_price_vnd > 0 ? `${formatVnd(v.min_price_vnd)}/h` : 'Chưa rõ giá'} (
                       {v.verification_status === 'official_partner'
                         ? 'Tích Vàng'
                         : v.verification_status === 'community_verified'
