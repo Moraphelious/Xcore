@@ -1,5 +1,6 @@
 import { pool } from './db.js';
 import { hashPassword } from './authUtils.js';
+import { importHanoiRealVenues } from './importHanoiRealVenues.js';
 
 let bootstrapPromise: Promise<void> | null = null;
 
@@ -60,7 +61,7 @@ async function isSchemaAndPackReady(): Promise<boolean> {
     return Boolean(
       c &&
         c.region_count >= 34 &&
-        c.hn_venues >= 17 &&
+        c.hn_venues >= 100 &&
         c.has_err_feature &&
         c.has_admin &&
         !c.has_legacy_city_check
@@ -498,6 +499,8 @@ async function runBootstrap(): Promise<void> {
         ('22222222-2222-4222-8222-222222222224', '11111111-1111-4111-8111-111111111105', 'approve', 31.0, TRUE, TRUE, 8000, 94.0, 'Sát ký túc xá FPT Hòa Lạc, màn 240Hz mượt.')
       ON CONFLICT (venue_id, user_id) DO NOTHING;
     `);
+
+    await importHanoiRealVenues(client);
   } finally {
     client.release();
   }

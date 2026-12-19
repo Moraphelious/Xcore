@@ -175,7 +175,7 @@ venuesRouter.get('/', async (req, res) => {
 
     if (maxPriceVnd && Number(maxPriceVnd) > 0) {
       params.push(Number(maxPriceVnd));
-      conditions.push(`cv.min_price_vnd <= $${params.length}`);
+      conditions.push(`cv.min_price_vnd > 0 AND cv.min_price_vnd <= $${params.length}`);
     }
 
     if (minHz && Number(minHz) > 0) {

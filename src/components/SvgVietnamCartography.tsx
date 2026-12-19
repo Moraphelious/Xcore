@@ -396,7 +396,8 @@ export function SvgVietnamCartography({
             : venue.verification_status === 'community_verified'
               ? '✓'
               : '?';
-        const shortK = `${Math.round(venue.min_price_vnd / 1000)}k/h`;
+        const shortK =
+          venue.min_price_vnd > 0 ? `${Math.round(venue.min_price_vnd / 1000)}k/h` : '';
 
         return (
           <button
@@ -413,10 +414,14 @@ export function SvgVietnamCartography({
               zIndex: selectedVenue?.id === venue.id ? 8 : 4,
             }}
             onClick={() => onSelectVenue(venue)}
-            title={`${venue.name} — ${formatVnd(venue.min_price_vnd)}/h`}
+            title={
+              venue.min_price_vnd > 0
+                ? `${venue.name} — ${formatVnd(venue.min_price_vnd)}/h`
+                : venue.name
+            }
           >
             <span>{statusSymbol}</span>
-            <span>{shortK}</span>
+            {shortK && <span>{shortK}</span>}
           </button>
         );
       })}

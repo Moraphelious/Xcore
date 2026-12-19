@@ -257,7 +257,7 @@ export function MapLibreCyberMap({
           id: v.id,
           name: v.name,
           status: v.verification_status,
-          priceShort: `${Math.round(v.min_price_vnd / 1000)}k/h`,
+          priceShort: v.min_price_vnd > 0 ? `${Math.round(v.min_price_vnd / 1000)}k/h` : '',
           selected: selectedVenue?.id === v.id ? 1 : 0,
         },
         geometry: {
