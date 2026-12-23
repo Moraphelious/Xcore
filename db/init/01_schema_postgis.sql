@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS users (
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     home_location GEOGRAPHY(Point, 4326),
     location_updated_at TIMESTAMPTZ,
+    lfg_completed_count INT NOT NULL DEFAULT 0,
+    lfg_noshow_count INT NOT NULL DEFAULT 0,
+    lfg_commend_count INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -184,8 +187,15 @@ CREATE TABLE IF NOT EXISTS lfg_parties (
     roles_needed TEXT[] NOT NULL DEFAULT '{}',
     mic_required BOOLEAN NOT NULL DEFAULT TRUE,
     scheduled_label VARCHAR(80) NOT NULL DEFAULT 'Tối nay 20:30',
+    scheduled_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    is_instant_now BOOLEAN NOT NULL DEFAULT FALSE,
+    join_policy VARCHAR(16) NOT NULL DEFAULT 'instant' CHECK (join_policy IN ('instant', 'approval')),
+    lobby_code VARCHAR(80) NOT NULL DEFAULT '',
+    voice_link VARCHAR(255) NOT NULL DEFAULT '',
+    seat_info VARCHAR(120) NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
-    status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'full', 'closed')),
+    status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'full', 'ready_check', 'in_progress', 'completed', 'expired', 'cancelled', 'closed')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -193,6 +203,11 @@ CREATE TABLE IF NOT EXISTS lfg_members (
     party_id UUID NOT NULL REFERENCES lfg_parties(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     selected_role VARCHAR(64) NOT NULL DEFAULT 'Flex',
+    member_status VARCHAR(16) NOT NULL DEFAULT 'joined' CHECK (member_status IN ('pending', 'joined', 'rejected')),
+    readiness VARCHAR(20) NOT NULL DEFAULT 'idle' CHECK (readiness IN ('idle', 'ready', 'on_the_way', 'arrived_gps')),
+    join_note VARCHAR(160) NOT NULL DEFAULT '',
+    arrived_at TIMESTAMPTZ,
+    arrival_distance_meters NUMERIC(8,1),
     joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (party_id, user_id)
 );
@@ -201,8 +216,20 @@ CREATE TABLE IF NOT EXISTS lfg_messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     party_id UUID NOT NULL REFERENCES lfg_parties(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_type VARCHAR(24) NOT NULL DEFAULT 'text' CHECK (message_type IN ('text', 'system', 'quick_reply', 'seat_update')),
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS lfg_feedback (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    party_id UUID NOT NULL REFERENCES lfg_parties(id) ON DELETE CASCADE,
+    from_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating_type VARCHAR(16) NOT NULL CHECK (rating_type IN ('commend', 'no_show')),
+    comment VARCHAR(160) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (party_id, from_user_id, target_user_id)
 );
 
 -- 8. Micro-Social Pulse Posts

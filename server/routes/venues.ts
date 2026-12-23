@@ -95,6 +95,13 @@ venuesRouter.get('/pins', async (req, res) => {
         cv.trust_score::float8 AS trust_score,
         cv.verified_voter_count,
         cv.gps_checkin_count,
+        (
+          SELECT COUNT(*)::int
+          FROM lfg_parties lp
+          WHERE lp.venue_id = cv.id
+            AND lp.status IN ('open', 'ready_check')
+            AND (lp.expires_at IS NULL OR lp.expires_at > NOW())
+        ) AS open_lfg_count,
         cv.updated_at
       FROM cyber_venues cv
       ${whereClause}
@@ -251,7 +258,9 @@ venuesRouter.get('/', async (req, res) => {
         (
           SELECT COUNT(*)::int
           FROM lfg_parties lp
-          WHERE lp.venue_id = cv.id AND lp.status = 'open'
+          WHERE lp.venue_id = cv.id
+            AND lp.status IN ('open', 'ready_check')
+            AND (lp.expires_at IS NULL OR lp.expires_at > NOW())
         ) AS open_lfg_count,
         COALESCE(
           (
@@ -392,7 +401,9 @@ venuesRouter.get('/:id', async (req, res) => {
         (
           SELECT COUNT(*)::int
           FROM lfg_parties lp
-          WHERE lp.venue_id = cv.id AND lp.status = 'open'
+          WHERE lp.venue_id = cv.id
+            AND lp.status IN ('open', 'ready_check')
+            AND (lp.expires_at IS NULL OR lp.expires_at > NOW())
         ) AS open_lfg_count,
         COALESCE(
           (

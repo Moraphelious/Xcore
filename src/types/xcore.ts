@@ -77,6 +77,8 @@ export interface GamerProfile {
   scout_title: string;
   gps_verified_contributions?: number;
   venues_discovered?: number;
+  lfg_completed_count?: number;
+  lfg_trust_pct?: number;
   role_id?: string | null;
   role_code?: string;
   role_name?: string;
@@ -144,6 +146,7 @@ export interface CyberVenuePin {
   trust_score: number;
   verified_voter_count: number;
   gps_checkin_count: number;
+  open_lfg_count?: number;
   updated_at?: string;
 }
 
@@ -163,6 +166,20 @@ export interface CyberVenue extends CyberVenuePin {
   verifications: VenueVerificationLog[];
 }
 
+export type LfgPartyStatus =
+  | 'open'
+  | 'full'
+  | 'ready_check'
+  | 'in_progress'
+  | 'completed'
+  | 'expired'
+  | 'cancelled'
+  | 'closed';
+
+export type LfgJoinPolicy = 'instant' | 'approval';
+export type LfgMemberStatus = 'pending' | 'joined' | 'rejected';
+export type LfgReadiness = 'idle' | 'ready' | 'on_the_way' | 'arrived_gps';
+
 export interface LfgMember {
   user_id: string;
   username: string;
@@ -170,9 +187,32 @@ export interface LfgMember {
   avatar_initials: string;
   avatar_tone: string;
   selected_role: string;
+  member_status?: LfgMemberStatus;
+  readiness?: LfgReadiness;
+  join_note?: string;
+  arrived_at?: string | null;
+  arrival_distance_meters?: number | null;
   ign_for_game: string | null;
   rank_for_game: string | null;
   verification_tier: AccountVerificationTier | null;
+  lfg_completed_count?: number;
+  lfg_trust_pct?: number;
+}
+
+export interface LfgPendingRequest {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_initials: string;
+  avatar_tone: string;
+  selected_role: string;
+  join_note: string;
+  joined_at: string;
+  ign_for_game: string | null;
+  rank_for_game: string | null;
+  verification_tier: AccountVerificationTier | null;
+  lfg_completed_count?: number;
+  lfg_trust_pct?: number;
 }
 
 export interface LfgParty {
@@ -182,6 +222,7 @@ export interface LfgParty {
   game_name: string;
   game_short_name: string;
   game_platform: 'PC' | 'MOBILE' | 'CROSS';
+  game_roles_available?: string[];
   mode_label: string;
   city_code: string;
   is_offline_lan: boolean;
@@ -200,19 +241,46 @@ export interface LfgParty {
   roles_needed: string[];
   mic_required: boolean;
   scheduled_label: string;
+  scheduled_at?: string | null;
+  expires_at?: string | null;
+  is_instant_now?: boolean;
+  join_policy?: LfgJoinPolicy;
+  lobby_code?: string;
+  voice_link?: string;
+  seat_info?: string;
+  has_lobby_code?: boolean;
+  has_voice_link?: boolean;
+  has_seat_info?: boolean;
   note: string;
-  status: 'open' | 'full' | 'closed';
+  status: LfgPartyStatus;
+  created_at?: string;
   host_id: string;
   host_username: string;
   host_display_name: string;
   host_initials: string;
   host_tone: string;
+  host_lfg_completed_count?: number;
+  host_lfg_trust_pct?: number;
   members: LfgMember[];
+  pending_requests?: LfgPendingRequest[];
+  pending_count?: number;
   message_count: number;
+  my_membership?: {
+    member_status: LfgMemberStatus;
+    selected_role: string;
+    readiness: LfgReadiness;
+    arrived_at: string | null;
+    arrival_distance_meters: number | null;
+  } | null;
+  my_feedback_targets?: Array<{
+    target_user_id: string;
+    rating_type: 'commend' | 'no_show';
+  }>;
 }
 
 export interface LfgChatMessage {
   id: string;
+  message_type?: 'text' | 'system' | 'quick_reply' | 'seat_update';
   content: string;
   created_at: string;
   user_id: string;
@@ -274,6 +342,11 @@ export interface AuthUser {
   home_lat: number | null;
   home_lng: number | null;
   location_updated_at: string | null;
+  lfg_completed_count?: number;
+  lfg_commend_count?: number;
+  lfg_noshow_count?: number;
+  lfg_trust_pct?: number;
+  linked_accounts?: LinkedGameAccount[];
   permissions: Record<string, FeaturePermission>;
 }
 
@@ -375,7 +448,7 @@ export interface AdminLfgItem {
   city_code: string;
   is_offline_lan: boolean;
   max_slots: number;
-  status: 'open' | 'full' | 'closed';
+  status: LfgPartyStatus;
   scheduled_label: string;
   created_at: string;
   host_username: string;

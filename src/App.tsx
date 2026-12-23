@@ -79,12 +79,18 @@ const DEFAULT_RULES: VerificationRules = {
   MAX_GPS_RADIUS_METERS: 200,
 };
 
-function tabFromPath(pathname: string): ActiveTab {
+function tabFromLocation(pathname: string, search = ''): ActiveTab {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean.startsWith('/lfg')) return 'lfg';
   if (clean.startsWith('/pulse')) return 'pulse';
   if (clean.startsWith('/passport') || clean.startsWith('/me')) return 'passport';
   if (clean.startsWith('/admin')) return 'admin';
+  if (search) {
+    const tabParam = new URLSearchParams(search).get('tab');
+    if (tabParam === 'lfg' || tabParam === 'pulse' || tabParam === 'passport' || tabParam === 'admin') {
+      return tabParam;
+    }
+  }
   return 'map';
 }
 
@@ -129,7 +135,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const initialTabFromUrl = useMemo(() => tabFromPath(window.location.pathname), []);
+  const initialTabFromUrl = useMemo(
+    () => tabFromLocation(window.location.pathname, window.location.search),
+    []
+  );
+  const [initialLfgPartyId, setInitialLfgPartyId] = useState<string | null>(() => {
+    const p = new URLSearchParams(window.location.search).get('party');
+    return p || null;
+  });
+  const [lfgVenueFilterId, setLfgVenueFilterId] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialTabFromUrl);
   const [visualTab, setVisualTab] = useState<ActiveTab>(initialTabFromUrl);
   const [mapMounted, setMapMounted] = useState<boolean>(initialTabFromUrl === 'map');
@@ -222,7 +237,9 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      const next = tabFromPath(window.location.pathname);
+      const next = tabFromLocation(window.location.pathname, window.location.search);
+      const p = new URLSearchParams(window.location.search).get('party');
+      if (p) setInitialLfgPartyId(p);
       setVisualTab(next);
       if (next === 'map') setMapMounted(true);
       startTransition(() => {
@@ -280,11 +297,15 @@ export default function App() {
         if (tab === 'map') {
           await syncRegionPins(selectedCityRef.current, coords, forceFull);
         } else if (tab === 'lfg') {
-          const lfgRes = await xcoreApi.getLfgParties({
-            ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-            sort: sortNearest ? 'nearest' : 'newest',
-          });
+          const [lfgRes, meRes] = await Promise.all([
+            xcoreApi.getLfgParties({
+              ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+              sort: sortNearest ? 'nearest' : 'newest',
+            }),
+            xcoreApi.auth.me().catch(() => null),
+          ]);
           setParties(lfgRes.parties);
+          if (meRes?.user) setAuthUser(meRes.user);
           loadedTabsRef.current.add('lfg');
         } else if (tab === 'pulse') {
           const feedRes = await xcoreApi.getFeedPosts();
@@ -353,9 +374,23 @@ export default function App() {
       await syncRegionPins(targetRegion, nextCoords, false).catch(() => setLoading(false));
 
       // If user opened directly on /lfg, /pulse, or /passport URL, fetch that tab on demand
-      const initialTab = tabFromPath(window.location.pathname);
+      const initialTab = tabFromLocation(window.location.pathname, window.location.search);
       if (initialTab !== 'map') {
         await loadTabData(initialTab, nextCoords, true);
+      } else {
+        // Silently warm up open LFG party count badge for sidebar
+        xcoreApi
+          .getLfgParties({
+            ...(nextCoords ? { lat: nextCoords.lat, lng: nextCoords.lng } : {}),
+            sort: 'nearest',
+          })
+          .then((res) => {
+            if (!cancelled) {
+              setParties(res.parties);
+              loadedTabsRef.current.add('lfg');
+            }
+          })
+          .catch(() => undefined);
       }
     })();
 
@@ -390,7 +425,7 @@ export default function App() {
     if (found) return found;
     return {
       ...authUser,
-      linked_accounts: [],
+      linked_accounts: authUser.linked_accounts || [],
     };
   }, [authUser, gamers]);
 
@@ -431,6 +466,9 @@ export default function App() {
       if (activeTab !== 'map') {
         await loadTabData(activeTab, nextCoords, sortNearestRef.current);
       }
+      if (activeTab !== 'lfg' && loadedTabsRef.current.has('lfg')) {
+        void loadTabData('lfg', nextCoords, sortNearestRef.current);
+      }
     },
     [activeTab, loadTabData, syncRegionPins]
   );
@@ -441,8 +479,11 @@ export default function App() {
     if (activeTab === 'admin') {
       navigateToTab('map');
     }
+    if (loadedTabsRef.current.has('lfg')) {
+      void loadTabData('lfg', coordsRef.current, sortNearestRef.current);
+    }
     notify('Đã đăng xuất tài khoản Xcore.');
-  }, [activeTab, navigateToTab, notify]);
+  }, [activeTab, loadTabData, navigateToTab, notify]);
 
   const handleUpdateGpsLocation = useCallback(async () => {
     if (!navigator.geolocation) {
@@ -532,6 +573,14 @@ export default function App() {
     [authUser, navigateToTab, openAuthModal]
   );
 
+  const handleViewVenueLfgs = useCallback(
+    (venueId: string) => {
+      setLfgVenueFilterId(venueId);
+      navigateToTab('lfg');
+    },
+    [navigateToTab]
+  );
+
   const handleJumpToVenueOnMap = useCallback(
     (venueId: string) => {
       const target = pinsRef.current.find((v) => v.id === venueId);
@@ -597,7 +646,7 @@ export default function App() {
           setExternalCreateLfgTick((t) => t + 1);
         }}
         venueCount={pins.length}
-        openPartyCount={parties.filter((p) => p.status === 'open').length}
+        openPartyCount={parties.filter((p) => ['open', 'ready_check'].includes(p.status)).length}
       />
 
       <main className="page-container">
@@ -628,6 +677,7 @@ export default function App() {
                     onClearExternalSelectedVenue={() => setExternalSelectedVenueId(null)}
                     onRefreshData={() => loadTabData('map', undefined, undefined, true)}
                     onCreateLfgAtVenue={handleCreateLfgAtVenue}
+                    onViewLfgAtVenue={handleViewVenueLfgs}
                     onRequireAuth={handleRequireAuth}
                     onNotify={notify}
                   />
@@ -653,9 +703,20 @@ export default function App() {
                     preselectedVenue={preselectedVenueForLfg}
                     onClearPreselectedVenue={() => setPreselectedVenueForLfg(null)}
                     externalOpenCreateTick={externalCreateLfgTick}
+                    initialPartyId={initialLfgPartyId}
+                    onClearInitialPartyId={() => setInitialLfgPartyId(null)}
+                    initialVenueFilterId={lfgVenueFilterId}
+                    onClearInitialVenueFilterId={() => setLfgVenueFilterId(null)}
                     onJumpToVenueOnMap={handleJumpToVenueOnMap}
                     onRequireAuth={handleRequireAuth}
-                    onRefreshData={() => loadTabData('lfg')}
+                    onRefreshData={async () => {
+                      await Promise.all([
+                        loadTabData('lfg'),
+                        syncRegionPins(selectedCityRef.current, coordsRef.current, false).catch(
+                          () => undefined
+                        ),
+                      ]);
+                    }}
                     onNotify={notify}
                   />
                 </Suspense>

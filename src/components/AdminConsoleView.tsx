@@ -341,7 +341,7 @@ export function AdminConsoleView({
     }
   };
 
-  const handleChangeLfgStatus = async (partyId: string, status: 'open' | 'full' | 'closed') => {
+  const handleChangeLfgStatus = async (partyId: string, status: AdminLfgItem['status']) => {
     try {
       await xcoreApi.admin.updateLfgStatus(partyId, status);
       onNotify('Đã cập nhật trạng thái phòng LFG.');
@@ -1125,12 +1125,17 @@ export function AdminConsoleView({
                                       onChange={(e) =>
                                         handleChangeLfgStatus(
                                           party.id,
-                                          e.target.value as 'open' | 'full' | 'closed'
+                                          e.target.value as AdminLfgItem['status']
                                         )
                                       }
                                     >
                                       <option value="open">Đang mở (open)</option>
                                       <option value="full">Đã đủ (full)</option>
+                                      <option value="ready_check">Điểm danh (ready_check)</option>
+                                      <option value="in_progress">Đang chiến (in_progress)</option>
+                                      <option value="completed">Hoàn thành (completed)</option>
+                                      <option value="cancelled">Đã hủy (cancelled)</option>
+                                      <option value="expired">Hết hạn (expired)</option>
                                       <option value="closed">Đã đóng (closed)</option>
                                     </select>
                                   ) : (
