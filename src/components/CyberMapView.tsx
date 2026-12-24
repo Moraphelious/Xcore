@@ -3,6 +3,7 @@ import {
   Cpu,
   ExternalLink,
   Flag,
+  Flame,
   LocateFixed,
   MapPin,
   Navigation,
@@ -64,6 +65,7 @@ interface CyberMapViewProps {
   onClearExternalSelectedVenue?: () => void;
   onRefreshData: () => Promise<void>;
   onCreateLfgAtVenue: (venue: CyberVenue) => void;
+  onViewLfgAtVenue?: (venueId: string) => void;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
@@ -87,6 +89,7 @@ export const CyberMapView = memo(function CyberMapView({
   onClearExternalSelectedVenue,
   onRefreshData,
   onCreateLfgAtVenue,
+  onViewLfgAtVenue,
   onRequireAuth,
   onNotify,
 }: CyberMapViewProps) {
@@ -620,6 +623,20 @@ export const CyberMapView = memo(function CyberMapView({
                     {venue.has_mobile_wifi_lounge && (
                       <span className="mini-meta-pill mobile">Wi-Fi Mobile</span>
                     )}
+                    {Number(venue.open_lfg_count || 0) > 0 && (
+                      <button
+                        type="button"
+                        className="lfg-live-pill"
+                        style={{ cursor: 'pointer', border: 0 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onViewLfgAtVenue?.(venue.id);
+                        }}
+                      >
+                        <Flame size={10} />
+                        {venue.open_lfg_count} kèo đang tuyển
+                      </button>
+                    )}
                   </div>
 
                   <div className="compact-venue-addr">
@@ -774,6 +791,19 @@ export const CyberMapView = memo(function CyberMapView({
                       <Users size={14} />
                       Hẹn Lập Team Tại Đây
                     </button>
+
+                    {selectedVenueDetail.open_lfg_count > 0 && onViewLfgAtVenue && (
+                      <button
+                        type="button"
+                        id="btn-venue-view-lfgs"
+                        className="btn btn-secondary btn-sm"
+                        style={{ width: '100%' }}
+                        onClick={() => onViewLfgAtVenue(selectedVenueDetail.id)}
+                      >
+                        <Flame size={14} color="var(--reui-amber)" />
+                        Xem {selectedVenueDetail.open_lfg_count} kèo đang tuyển tại quán này
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

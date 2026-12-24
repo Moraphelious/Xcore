@@ -57,6 +57,8 @@ gamersRouter.get('/', async (req, res) => {
         COALESCE(r.name, 'Game Thủ Thành Viên') AS role_name,
         ST_Y(u.home_location::geometry) AS home_lat,
         ST_X(u.home_location::geometry) AS home_lng,
+        COALESCE(u.lfg_completed_count, 0) AS lfg_completed_count,
+        GREATEST(40, LEAST(100, ROUND(100 - COALESCE(u.lfg_noshow_count, 0) * 12 + LEAST(COALESCE(u.lfg_commend_count, 0), 10) * 0.5)))::int AS lfg_trust_pct,
         u.created_at,
         (
           SELECT COUNT(*)::int FROM venue_verifications vv

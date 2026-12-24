@@ -34,6 +34,26 @@ export interface AuthenticatedUser {
   home_lat: number | null;
   home_lng: number | null;
   location_updated_at: string | null;
+  lfg_completed_count?: number;
+  lfg_commend_count?: number;
+  lfg_noshow_count?: number;
+  lfg_trust_pct?: number;
+  linked_accounts?: Array<{
+    id: string;
+    game_slug: string;
+    game_name: string;
+    short_name: string;
+    platform: 'PC' | 'MOBILE' | 'CROSS';
+    publisher: string;
+    ign_display: string;
+    account_uid: string;
+    verification_tier: string;
+    current_rank: string;
+    peak_rank: string | null;
+    main_role: string;
+    win_rate_pct: number | null;
+    server_region: string;
+  }>;
   permissions: Record<string, FeaturePermission>;
 }
 
@@ -66,12 +86,42 @@ export async function loadUserWithPermissions(
       u.karma_score,
       u.scout_title,
       COALESCE(u.is_active, TRUE) AS is_active,
+      COALESCE(u.lfg_completed_count, 0) AS lfg_completed_count,
+      COALESCE(u.lfg_commend_count, 0) AS lfg_commend_count,
+      COALESCE(u.lfg_noshow_count, 0) AS lfg_noshow_count,
+      GREATEST(40, LEAST(100, ROUND(100 - COALESCE(u.lfg_noshow_count, 0) * 12 + LEAST(COALESCE(u.lfg_commend_count, 0), 10) * 0.5)))::int AS lfg_trust_pct,
       r.id AS role_id,
       COALESCE(r.code, 'gamer') AS role_code,
       COALESCE(r.name, 'Game Thủ Thành Viên') AS role_name,
       ST_Y(u.home_location::geometry) AS home_lat,
       ST_X(u.home_location::geometry) AS home_lng,
-      u.location_updated_at
+      u.location_updated_at,
+      COALESCE(
+        (
+          SELECT json_agg(
+            json_build_object(
+              'id', lga.id,
+              'game_slug', lga.game_slug,
+              'game_name', gc.name,
+              'short_name', gc.short_name,
+              'platform', gc.platform,
+              'publisher', gc.publisher,
+              'ign_display', lga.ign_display,
+              'account_uid', lga.account_uid,
+              'verification_tier', lga.verification_tier,
+              'current_rank', lga.current_rank,
+              'peak_rank', lga.peak_rank,
+              'main_role', lga.main_role,
+              'win_rate_pct', lga.win_rate_pct,
+              'server_region', lga.server_region
+            ) ORDER BY CASE gc.platform WHEN 'PC' THEN 1 WHEN 'MOBILE' THEN 2 ELSE 3 END, lga.created_at ASC
+          )
+          FROM linked_game_accounts lga
+          JOIN game_catalog gc ON gc.slug = lga.game_slug
+          WHERE lga.user_id = u.id
+        ),
+        '[]'::json
+      ) AS linked_accounts
     FROM users u
     LEFT JOIN roles r ON r.id = u.role_id
     LEFT JOIN admin_regions ar ON ar.code = u.city_code
@@ -124,6 +174,11 @@ export async function loadUserWithPermissions(
     home_lat: row.home_lat !== null && row.home_lat !== undefined ? Number(row.home_lat) : null,
     home_lng: row.home_lng !== null && row.home_lng !== undefined ? Number(row.home_lng) : null,
     location_updated_at: row.location_updated_at ? String(row.location_updated_at) : null,
+    lfg_completed_count: Number(row.lfg_completed_count ?? 0),
+    lfg_commend_count: Number(row.lfg_commend_count ?? 0),
+    lfg_noshow_count: Number(row.lfg_noshow_count ?? 0),
+    lfg_trust_pct: Number(row.lfg_trust_pct ?? 100),
+    linked_accounts: row.linked_accounts || [],
     permissions,
   };
 }

@@ -1793,3 +1793,834 @@ body {
     justify-content: flex-end;
   }
 }
+
+/* ============================================================================
+ * LFG ARENA END-USER V2: Compact Cards, 15s Quick Create & Party Room Drawer
+ * ============================================================================ */
+.lfg-arena-root,
+.lfg-arena-root > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lfg-arena-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.lfg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  gap: 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lfg-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.lfg-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--reui-primary);
+  color: var(--reui-primary-fg);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.lfg-venue-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--reui-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--reui-primary) 35%, transparent);
+  font-size: 0.82rem;
+}
+
+.lfg-filter-card {
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.lfg-filter-top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.lfg-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.lfg-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--reui-fg-muted);
+  padding: 0 0.15rem;
+}
+
+.lfg-empty-state {
+  padding: 2.2rem 1.2rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.lfg-empty-state h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--reui-fg);
+}
+
+.lfg-empty-state p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 0.82rem;
+  color: var(--reui-fg-secondary);
+}
+
+/* Compact Scannable Party Card */
+.lfg-compact-card {
+  padding: 0.92rem 1rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.62rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: 235px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.lfg-compact-card:hover {
+  border-color: var(--reui-border-strong);
+}
+
+.lfg-compact-card.is-member {
+  border-color: color-mix(in srgb, var(--reui-primary) 48%, transparent);
+  background: color-mix(in srgb, var(--reui-primary) 5%, var(--reui-card));
+}
+
+.lfg-compact-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.lfg-compact-game {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.lfg-game-name {
+  font-size: 0.82rem;
+  color: var(--reui-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lfg-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reui-danger) 16%, transparent);
+  color: var(--reui-danger);
+  border: 1px solid color-mix(in srgb, var(--reui-danger) 35%, transparent);
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.lfg-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.46rem;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lfg-schedule-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  color: var(--reui-fg-secondary);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.lfg-compact-slots-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.lfg-compact-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.lfg-compact-title {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.32;
+  color: var(--reui-fg);
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lfg-compact-title:hover {
+  color: var(--reui-primary);
+}
+
+.lfg-compact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.lfg-role-chip {
+  background: color-mix(in srgb, var(--reui-blue) 12%, transparent);
+  color: var(--reui-blue);
+}
+
+.lfg-trust-chip {
+  background: color-mix(in srgb, var(--reui-primary) 11%, transparent);
+  color: var(--reui-primary);
+}
+
+.lfg-compact-venue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--reui-blue) 8%, var(--reui-content));
+  border: 1px solid var(--reui-border);
+}
+
+.lfg-venue-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+}
+
+.lfg-venue-sub {
+  font-size: 0.72rem;
+  color: var(--reui-fg-secondary);
+  margin-top: 2px;
+}
+
+.lfg-seat-inline {
+  color: var(--reui-primary);
+  font-weight: 600;
+}
+
+.lfg-venue-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.lfg-compact-online {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.45rem 0.65rem;
+  border-radius: 9px;
+  background: var(--reui-content);
+  border: 1px solid var(--reui-border);
+  font-size: 0.74rem;
+  color: var(--reui-fg-secondary);
+}
+
+.lfg-secret-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reui-primary) 13%, transparent);
+  color: var(--reui-primary);
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.lfg-compact-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--reui-border);
+  flex-wrap: wrap;
+}
+
+.lfg-avatar-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.lfg-avatar-stack {
+  display: flex;
+  align-items: center;
+}
+
+.lfg-stack-avatar {
+  width: 26px !important;
+  height: 26px !important;
+  font-size: 0.66rem !important;
+  border: 2px solid var(--reui-card);
+  margin-left: -7px;
+}
+
+.lfg-stack-avatar:first-child {
+  margin-left: 0;
+}
+
+.lfg-stack-plus {
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  border-radius: 999px;
+  background: var(--reui-content);
+  border: 1px dashed var(--reui-border-strong);
+  color: var(--reui-fg-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lfg-host-ign-mini {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.2;
+}
+
+.lfg-host-line {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--reui-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lfg-pending-dot {
+  color: var(--reui-amber);
+  font-weight: 700;
+}
+
+.lfg-copy-ign-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--reui-blue);
+  font-size: 0.71rem;
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.lfg-copy-ign-inline:hover {
+  text-decoration: underline;
+}
+
+.lfg-host-sub {
+  font-size: 0.7rem;
+  color: var(--reui-fg-muted);
+}
+
+.lfg-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+/* Quick Create 15s LFG Modal */
+.modal-card.quick-lfg-modal {
+  width: min(740px, 100%);
+  max-height: 92vh;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-lfg-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid var(--reui-border);
+  flex-shrink: 0;
+}
+
+.quick-lfg-header h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--reui-fg);
+}
+
+.quick-lfg-body {
+  padding: 0.95rem 1.15rem;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.quick-lfg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border-radius: 12px;
+  background: var(--reui-content);
+  border: 1px solid var(--reui-border);
+}
+
+.quick-lfg-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+}
+
+.quick-step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--reui-primary);
+  color: var(--reui-primary-fg);
+  font-size: 0.72rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chip-toggle-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+
+.quick-linked-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--reui-primary);
+  margin-top: 3px;
+}
+
+.quick-selected-venue-box {
+  padding: 0.55rem 0.7rem;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--reui-primary) 11%, var(--reui-card));
+  border: 1px solid color-mix(in srgb, var(--reui-primary) 40%, transparent);
+}
+
+.quick-venue-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.quick-venue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.48rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--reui-border);
+  background: var(--reui-card);
+  color: var(--reui-fg);
+  cursor: pointer;
+}
+
+.quick-venue-item:hover {
+  border-color: var(--reui-border-strong);
+  background: var(--reui-card-hover);
+}
+
+.quick-venue-item.active {
+  border-color: var(--reui-primary);
+  background: color-mix(in srgb, var(--reui-primary) 12%, var(--reui-card));
+}
+
+.quick-venue-item-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-venue-item-sub {
+  font-size: 0.71rem;
+  color: var(--reui-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.checkbox-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--reui-fg);
+  cursor: pointer;
+}
+
+/* Party Room Drawer (PC Side Drawer / Mobile Full-Screen Sheet) */
+.party-drawer-backdrop {
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+
+.party-room-drawer {
+  width: min(520px, 100vw);
+  height: 100vh;
+  background: var(--reui-card);
+  border-left: 1px solid var(--reui-border-strong);
+  box-shadow: var(--reui-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.party-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.9rem 1.05rem;
+  border-bottom: 1px solid var(--reui-border);
+  flex-shrink: 0;
+}
+
+.party-drawer-title {
+  margin: 0.35rem 0 0;
+  font-size: 1.02rem;
+  line-height: 1.3;
+  color: var(--reui-fg);
+}
+
+.party-pinned-strip {
+  padding: 0.65rem 1.05rem;
+  background: var(--reui-content);
+  border-bottom: 1px solid var(--reui-border);
+  flex-shrink: 0;
+}
+
+.party-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.38rem 0.6rem;
+  border-radius: 8px;
+  background: var(--reui-card);
+  border: 1px solid var(--reui-border);
+}
+
+.party-secret-locked {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.38rem 0.6rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--reui-amber) 9%, var(--reui-card));
+  border: 1px dashed color-mix(in srgb, var(--reui-amber) 35%, transparent);
+  font-size: 0.74rem;
+  color: var(--reui-fg-secondary);
+}
+
+.party-host-secret-editor {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.45rem;
+}
+
+.party-host-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 1.05rem;
+  border-bottom: 1px solid var(--reui-border);
+  background: color-mix(in srgb, var(--reui-primary) 5%, var(--reui-card));
+  flex-shrink: 0;
+}
+
+.lfg-pending-pill {
+  margin-left: 5px;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  background: var(--reui-amber);
+  color: #18181b;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.party-drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.9rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.party-my-status-card,
+.party-join-inline-card,
+.party-approval-queue {
+  padding: 0.75rem;
+  border-radius: 10px;
+  background: var(--reui-content);
+  border: 1px solid var(--reui-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.party-approval-queue {
+  border-color: color-mix(in srgb, var(--reui-amber) 45%, transparent);
+  background: color-mix(in srgb, var(--reui-amber) 7%, var(--reui-content));
+}
+
+.party-approval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  background: var(--reui-card);
+  border: 1px solid var(--reui-border);
+}
+
+.party-roster-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 9px;
+  background: var(--reui-content);
+  border: 1px solid var(--reui-border);
+}
+
+.party-chat-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.party-chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.85rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  background: var(--reui-bg);
+}
+
+.party-chat-system {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  background: var(--reui-content);
+  border: 1px solid var(--reui-border);
+  font-size: 0.72rem;
+  color: var(--reui-fg-secondary);
+  text-align: center;
+  max-width: 92%;
+}
+
+.party-chat-system.highlight {
+  border-color: color-mix(in srgb, var(--reui-primary) 45%, transparent);
+  color: var(--reui-primary);
+}
+
+.party-chat-bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  max-width: 88%;
+}
+
+.party-chat-bubble-row.mine {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.party-chat-bubble {
+  padding: 0.5rem 0.72rem;
+  border-radius: 12px 12px 12px 4px;
+  background: var(--reui-card);
+  border: 1px solid var(--reui-border);
+}
+
+.party-chat-bubble.mine {
+  border-radius: 12px 12px 4px 12px;
+  background: color-mix(in srgb, var(--reui-primary) 16%, var(--reui-card));
+  border-color: color-mix(in srgb, var(--reui-primary) 42%, transparent);
+}
+
+.party-chat-sender {
+  font-size: 0.71rem;
+  margin-bottom: 2px;
+}
+
+.party-chat-sender span {
+  color: var(--reui-fg-muted);
+}
+
+.party-chat-bubble p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.party-chat-composer {
+  padding: 0.65rem 0.9rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  background: var(--reui-card);
+  border-top: 1px solid var(--reui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.party-chat-locked-bar {
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  background: var(--reui-content);
+  border-top: 1px solid var(--reui-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--reui-fg-secondary);
+}
+
+.btn-danger {
+  background: color-mix(in srgb, var(--reui-danger) 18%, transparent);
+  color: var(--reui-danger);
+  border: 1px solid color-mix(in srgb, var(--reui-danger) 42%, transparent);
+}
+
+@media (max-width: 768px) {
+  .lfg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lfg-compact-card {
+    padding: 0.85rem;
+  }
+
+  .lfg-filter-controls {
+    display: none;
+    width: 100%;
+  }
+
+  .lfg-filter-controls.mobile-open {
+    display: flex;
+  }
+
+  .modal-card.quick-lfg-modal {
+    width: 100%;
+    max-height: 94vh;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .party-room-drawer {
+    width: 100vw;
+    height: 100dvh;
+    border-left: 0;
+  }
+}
+

@@ -250,7 +250,7 @@ export const xcoreApi = {
       }),
 
     getLfg: () => requestJson<{ parties: AdminLfgItem[] }>('/admin/lfg'),
-    updateLfgStatus: (partyId: string, status: 'open' | 'full' | 'closed') =>
+    updateLfgStatus: (partyId: string, status: AdminLfgItem['status']) =>
       requestJson<{ party: { id: string; status: string } }>(`/admin/lfg/${partyId}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
@@ -424,12 +424,24 @@ export const xcoreApi = {
       body: JSON.stringify(payload),
     }),
 
-  getLfgParties: (params: Record<string, string | number | undefined>) => {
+  getLfgParties: (params: Record<string, string | number | boolean | undefined>) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '') qs.set(k, String(v));
     });
     return requestJson<{ parties: LfgParty[] }>(`/lfg?${qs.toString()}`);
+  },
+
+  getLfgParty: (partyId: string, coords?: { lat: number; lng: number } | null) => {
+    const qs = new URLSearchParams();
+    if (coords) {
+      qs.set('lat', String(coords.lat));
+      qs.set('lng', String(coords.lng));
+    }
+    const qStr = qs.toString();
+    return requestJson<{ party: LfgParty }>(
+      `/lfg/${encodeURIComponent(partyId)}${qStr ? `?${qStr}` : ''}`
+    );
   },
 
   createLfgParty: (payload: Record<string, unknown>) =>
@@ -438,17 +450,112 @@ export const xcoreApi = {
       body: JSON.stringify(payload),
     }),
 
-  joinLfgParty: (partyId: string, payload: { userId: string; selectedRole: string }) =>
-    requestJson<{ joined: boolean }>(`/lfg/${partyId}/join`, {
+  updateLfgParty: (
+    partyId: string,
+    payload: Partial<{
+      userId: string;
+      status: LfgParty['status'];
+      seatInfo: string;
+      lobbyCode: string;
+      voiceLink: string;
+      scheduledLabel: string;
+      note: string;
+      joinPolicy: 'instant' | 'approval';
+      rolesNeeded: string[];
+    }>
+  ) =>
+    requestJson<{ ok: boolean; status: LfgParty['status'] }>(`/lfg/${partyId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  joinLfgParty: (
+    partyId: string,
+    payload: {
+      userId: string;
+      selectedRole: string;
+      joinNote?: string;
+      quickIgn?: string;
+      quickRank?: string;
+      confirmOverlap?: boolean;
+    }
+  ) =>
+    requestJson<{
+      joined: boolean;
+      pendingApproval?: boolean;
+      alreadyMember?: boolean;
+      roleUpdated?: boolean;
+      linkedQuickAccount?: boolean;
+    }>(`/lfg/${partyId}/join`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  getLfgMessages: (partyId: string) =>
-    requestJson<{ messages: LfgChatMessage[] }>(`/lfg/${partyId}/messages`),
+  leaveLfgParty: (partyId: string, userId?: string) =>
+    requestJson<{ left: boolean; remainingCount?: number }>(`/lfg/${partyId}/leave`, {
+      method: 'DELETE',
+      body: JSON.stringify(userId ? { userId } : {}),
+    }),
 
-  sendLfgMessage: (partyId: string, payload: { userId: string; content: string }) =>
-    requestJson<{ messageId: string }>(`/lfg/${partyId}/messages`, {
+  manageLfgMember: (
+    partyId: string,
+    targetUserId: string,
+    action: 'approve' | 'reject' | 'kick'
+  ) =>
+    requestJson<{ ok: boolean; action: string }>(
+      `/lfg/${partyId}/members/${encodeURIComponent(targetUserId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action }),
+      }
+    ),
+
+  updateLfgReadiness: (
+    partyId: string,
+    payload: {
+      readiness: 'idle' | 'ready' | 'on_the_way' | 'arrived_gps';
+      lat?: number | null;
+      lng?: number | null;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      readiness: string;
+      distanceMeters: number | null;
+      venueVerificationStatus?: string;
+      canVerifyVenue?: boolean;
+    }>(`/lfg/${partyId}/readiness`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getLfgMessages: (partyId: string, after?: string) => {
+    const qs = after ? `?after=${encodeURIComponent(after)}` : '';
+    return requestJson<{ messages: LfgChatMessage[] }>(`/lfg/${partyId}/messages${qs}`);
+  },
+
+  sendLfgMessage: (
+    partyId: string,
+    payload: {
+      userId: string;
+      content: string;
+      messageType?: 'text' | 'quick_reply' | 'seat_update';
+    }
+  ) =>
+    requestJson<{ messageId: string; message?: LfgChatMessage }>(`/lfg/${partyId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  commendLfgTeammate: (
+    partyId: string,
+    payload: {
+      targetUserId: string;
+      ratingType: 'commend' | 'no_show';
+      comment?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; ratingType: string }>(`/lfg/${partyId}/commend`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

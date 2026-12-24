@@ -430,7 +430,7 @@ adminRouter.get('/lfg', requirePermission('lfg_parties', 'read'), async (_req, r
         lp.max_slots, lp.status, lp.scheduled_label, lp.created_at,
         hu.username AS host_username, hu.display_name AS host_display_name,
         cv.name AS venue_name,
-        (SELECT COUNT(*)::int FROM lfg_members lm WHERE lm.party_id = lp.id) AS member_count
+        (SELECT COUNT(*)::int FROM lfg_members lm WHERE lm.party_id = lp.id AND COALESCE(lm.member_status, 'joined') = 'joined') AS member_count
       FROM lfg_parties lp
       JOIN game_catalog gc ON gc.slug = lp.game_slug
       JOIN users hu ON hu.id = lp.host_id
@@ -448,7 +448,7 @@ adminRouter.patch('/lfg/:id/status', requirePermission('lfg_parties', 'update'),
   try {
     const partyId = String(req.params.id);
     const { status } = req.body;
-    if (!['open', 'full', 'closed'].includes(status)) {
+    if (!['open', 'full', 'ready_check', 'in_progress', 'completed', 'expired', 'cancelled', 'closed'].includes(status)) {
       res.status(400).json({ error: 'Trạng thái phòng LFG không hợp lệ.' });
       return;
     }
