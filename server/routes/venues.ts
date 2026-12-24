@@ -262,6 +262,12 @@ venuesRouter.get('/', async (req, res) => {
             AND lp.status IN ('open', 'ready_check')
             AND (lp.expires_at IS NULL OR lp.expires_at > NOW())
         ) AS open_lfg_count,
+        (
+          SELECT COUNT(*)::int
+          FROM social_posts sp
+          WHERE sp.venue_id = cv.id
+            AND COALESCE(sp.is_hidden, FALSE) = FALSE
+        ) AS review_count,
         COALESCE(
           (
             SELECT json_agg(

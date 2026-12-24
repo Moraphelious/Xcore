@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Award, Copy, Link2, LocateFixed, MapPin, Plus, Search, Share2, Shield, X } from 'lucide-react';
 import { getRegionMeta, xcoreApi } from '../api/client';
 import type { AdminRegion, GameCatalogItem, GamerProfile } from '../types/xcore';
@@ -9,6 +9,8 @@ interface GamerPassportViewProps {
   currentGamer: GamerProfile | null;
   games: GameCatalogItem[];
   regions?: AdminRegion[];
+  initialGamerUsername?: string | null;
+  onClearInitialGamerUsername?: () => void;
   onUpdateGpsLocation: () => Promise<void>;
   updatingGps: boolean;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
@@ -21,6 +23,8 @@ export function GamerPassportView({
   currentGamer,
   games,
   regions = [],
+  initialGamerUsername = null,
+  onClearInitialGamerUsername,
   onUpdateGpsLocation,
   updatingGps,
   onRequireAuth,
@@ -31,6 +35,17 @@ export function GamerPassportView({
   const [gamerSearch, setGamerSearch] = useState('');
   const [platformTab, setPlatformTab] = useState<'ALL' | 'PC' | 'MOBILE'>('ALL');
   const [showLinkModal, setShowLinkModal] = useState(false);
+
+  useEffect(() => {
+    if (!initialGamerUsername || gamers.length === 0) return;
+    const found = gamers.find(
+      (g) => g.username.toLowerCase() === initialGamerUsername.toLowerCase()
+    );
+    if (found) {
+      setInspectedGamerId(found.id);
+    }
+    onClearInitialGamerUsername?.();
+  }, [initialGamerUsername, gamers, onClearInitialGamerUsername]);
 
   // Link Account Modal State
   const [selectedGameSlug, setSelectedGameSlug] = useState('lien-quan');

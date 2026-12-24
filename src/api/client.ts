@@ -12,6 +12,7 @@ import type {
   CyberVenue,
   CyberVenuePin,
   ErrorLogSummary,
+  FeedQueryParams,
   GameCatalogItem,
   GamerProfile,
   LfgChatMessage,
@@ -19,7 +20,9 @@ import type {
   RbacRole,
   RoleFeaturePermission,
   SocialPost,
+  SocialPostComment,
   SystemErrorLog,
+  TopScoutItem,
   VerificationRules,
 } from '../types/xcore';
 
@@ -560,27 +563,119 @@ export const xcoreApi = {
       body: JSON.stringify(payload),
     }),
 
-  getFeedPosts: (city?: string) =>
-    requestJson<{ posts: SocialPost[] }>(
-      `/lfg/feed/posts${city && city !== 'ALL' ? `?city=${encodeURIComponent(city)}` : ''}`
-    ),
+  getFeedPosts: (params: FeedQueryParams = {}) => {
+    const qs = new URLSearchParams();
+    if (params.city && params.city !== 'ALL') qs.set('city', params.city);
+    if (params.tag && params.tag !== 'ALL') qs.set('tag', params.tag);
+    if (params.gameSlug && params.gameSlug !== 'ALL') qs.set('gameSlug', params.gameSlug);
+    if (params.venueId) qs.set('venueId', params.venueId);
+    if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+    if (params.verifiedOnly) qs.set('verifiedOnly', 'true');
+    if (params.bookmarkedOnly) qs.set('bookmarkedOnly', 'true');
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.before) qs.set('before', params.before);
+    if (params.offset && params.offset > 0) qs.set('offset', String(params.offset));
+    if (params.lat != null && params.lng != null) {
+      qs.set('lat', String(params.lat));
+      qs.set('lng', String(params.lng));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{
+      posts: SocialPost[];
+      nextCursor: string | null;
+      hasMore: boolean;
+      topScouts: TopScoutItem[];
+      myVerifiedVenueIds: string[];
+    }>(`/lfg/feed/posts${suffix}`);
+  },
+
+  getFeedPostById: (postId: string, coords?: { lat: number; lng: number } | null) => {
+    const qs =
+      coords != null
+        ? `?lat=${encodeURIComponent(String(coords.lat))}&lng=${encodeURIComponent(String(coords.lng))}`
+        : '';
+    return requestJson<{ post: SocialPost }>(`/lfg/feed/posts/${postId}${qs}`);
+  },
 
   createFeedPost: (payload: {
-    authorId: string;
-    gameSlug?: string;
-    venueId?: string;
+    gameSlug?: string | null;
+    venueId?: string | null;
     postTag: string;
     content: string;
+    ratingStars?: number | null;
+    reportedPriceVnd?: number | null;
+    experienceTags?: string[];
+    imageUrl?: string | null;
+    linkedPartyId?: string | null;
   }) =>
-    requestJson<{ postId: string }>('/lfg/feed/posts', {
+    requestJson<{ postId: string; post: SocialPost | null }>('/lfg/feed/posts', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-    likeFeedPost: (postId: string) =>
-      requestJson<{ likesCount: number }>(`/lfg/feed/posts/${postId}/like`, {
+  updateFeedPost: (
+    postId: string,
+    payload: {
+      gameSlug?: string | null;
+      venueId?: string | null;
+      postTag?: string;
+      content?: string;
+      ratingStars?: number | null;
+      reportedPriceVnd?: number | null;
+      experienceTags?: string[];
+      imageUrl?: string | null;
+      linkedPartyId?: string | null;
+    }
+  ) =>
+    requestJson<{ post: SocialPost }>(`/lfg/feed/posts/${postId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteFeedPost: (postId: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/lfg/feed/posts/${postId}`, {
+      method: 'DELETE',
+    }),
+
+  likeFeedPost: (postId: string) =>
+    requestJson<{ liked: boolean; likesCount: number }>(`/lfg/feed/posts/${postId}/like`, {
+      method: 'POST',
+    }),
+
+  bookmarkFeedPost: (postId: string) =>
+    requestJson<{ bookmarked: boolean }>(`/lfg/feed/posts/${postId}/bookmark`, {
+      method: 'POST',
+    }),
+
+  getFeedPostComments: (postId: string) =>
+    requestJson<{ comments: SocialPostComment[] }>(`/lfg/feed/posts/${postId}/comments`),
+
+  addFeedPostComment: (postId: string, content: string) =>
+    requestJson<{ comment: SocialPostComment; commentsCount: number }>(
+      `/lfg/feed/posts/${postId}/comments`,
+      {
         method: 'POST',
-      }),
+        body: JSON.stringify({ content }),
+      }
+    ),
+
+  deleteFeedComment: (commentId: string) =>
+    requestJson<{ deleted: boolean; postId: string; commentsCount: number }>(
+      `/lfg/feed/comments/${commentId}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
+  reportFeedPost: (postId: string, payload: { reason: string; detail?: string }) =>
+    requestJson<{ reported: boolean; reportCount: number; autoHidden: boolean }>(
+      `/lfg/feed/posts/${postId}/report`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
     reportClientError: (payload: {
       source?: 'frontend' | 'user_report';

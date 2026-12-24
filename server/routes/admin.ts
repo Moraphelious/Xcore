@@ -509,15 +509,30 @@ adminRouter.get('/posts', requirePermission('social_posts', 'read'), async (_req
     const result = await pool.query(`
       SELECT
         sp.id, sp.post_tag, sp.content, sp.likes_count,
+        COALESCE(sp.comments_count, 0) AS comments_count,
+        sp.rating_stars,
+        COALESCE(sp.is_verified_visit, FALSE) AS is_verified_visit,
         COALESCE(sp.is_hidden, FALSE) AS is_hidden, sp.created_at,
         u.username AS author_username, u.display_name AS author_display_name,
         gc.short_name AS game_short_name,
-        cv.name AS venue_name
+        cv.name AS venue_name,
+        COALESCE((
+          SELECT COUNT(*)::int
+          FROM social_post_reports spr
+          WHERE spr.post_id = sp.id AND spr.status != 'dismissed'
+        ), 0) AS report_count,
+        (
+          SELECT STRING_AGG(DISTINCT spr.reason, ', ')
+          FROM social_post_reports spr
+          WHERE spr.post_id = sp.id AND spr.status = 'open'
+        ) AS report_reasons
       FROM social_posts sp
       JOIN users u ON u.id = sp.author_id
       LEFT JOIN game_catalog gc ON gc.slug = sp.game_slug
       LEFT JOIN cyber_venues cv ON cv.id = sp.venue_id
-      ORDER BY sp.created_at DESC
+      ORDER BY
+        COALESCE((SELECT COUNT(*) FROM social_post_reports spr WHERE spr.post_id = sp.id AND spr.status = 'open'), 0) DESC,
+        sp.created_at DESC
     `);
     res.json({ posts: result.rows });
   } catch (err) {
@@ -541,13 +556,20 @@ adminRouter.patch('/posts/:id', requirePermission('social_posts', 'update'), asy
       res.status(404).json({ error: 'Không tìm thấy bài viết.' });
       return;
     }
+    const nextHidden = Boolean(result.rows[0].is_hidden);
+    await pool.query(
+      `UPDATE social_post_reports
+       SET status = $2::varchar
+       WHERE post_id = $1::uuid AND status = 'open'`,
+      [postId, nextHidden ? 'reviewed' : 'dismissed']
+    );
     await recordAuditLog({
       actorUserId: req.authUser?.id,
       actorUsername: req.authUser?.username,
-      action: result.rows[0].is_hidden ? 'HIDE_SOCIAL_POST' : 'UNHIDE_SOCIAL_POST',
+      action: nextHidden ? 'HIDE_SOCIAL_POST' : 'UNHIDE_SOCIAL_POST',
       featureCode: 'social_posts',
       targetId: postId,
-      afterSnapshot: { is_hidden: result.rows[0].is_hidden },
+      afterSnapshot: { is_hidden: nextHidden },
       requestId: req.requestId,
     });
     res.json({ post: result.rows[0] });
