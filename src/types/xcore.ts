@@ -162,6 +162,7 @@ export interface CyberVenue extends CyberVenuePin {
   submitter_username: string | null;
   submitter_display_name: string | null;
   open_lfg_count: number;
+  review_count?: number;
   zones: VenueZone[];
   verifications: VenueVerificationLog[];
 }
@@ -290,24 +291,114 @@ export interface LfgChatMessage {
   avatar_tone: string;
 }
 
+export type PostTag =
+  | 'review_quan'
+  | 'tim_team'
+  | 'highlight'
+  | 'giai_phong_trao';
+
+export interface LinkedFeedParty {
+  id: string;
+  title: string;
+  game_slug: string;
+  game_short_name: string;
+  game_platform: 'PC' | 'MOBILE' | 'CROSS';
+  mode_label: string;
+  max_slots: number;
+  joined_count: number;
+  status: LfgPartyStatus;
+  scheduled_label: string;
+  is_instant_now: boolean;
+}
+
 export interface SocialPost {
   id: string;
-  post_tag: 'review_quan' | 'tim_team' | 'highlight' | 'giai_phong_trao';
+  author_id?: string;
+  post_tag: PostTag;
   content: string;
+  rating_stars?: number | null;
+  reported_price_vnd?: number | null;
+  experience_tags?: string[];
+  image_url?: string | null;
+  linked_party_id?: string | null;
+  is_verified_visit?: boolean;
   likes_count: number;
+  comments_count?: number;
+  is_hidden?: boolean;
+  updated_at?: string;
   created_at: string;
+  liked_by_me?: boolean;
+  bookmarked_by_me?: boolean;
+  is_author?: boolean;
   author_username: string;
   author_display_name: string;
   author_initials: string;
   author_tone: string;
   author_scout_title: string;
+  author_lfg_completed_count?: number;
+  author_lfg_commend_count?: number;
+  game_slug?: string | null;
   game_short_name: string | null;
+  game_name?: string | null;
   game_platform: 'PC' | 'MOBILE' | 'CROSS' | null;
   venue_id: string | null;
   venue_name: string | null;
   venue_district: string | null;
   venue_city: string | null;
   venue_verification_status: VerificationStatus | null;
+  venue_min_price_vnd?: number | null;
+  venue_max_price_vnd?: number | null;
+  venue_lat?: number | null;
+  venue_lng?: number | null;
+  venue_distance_meters?: number | null;
+  linked_party?: LinkedFeedParty | null;
+}
+
+export interface SocialPostComment {
+  id: string;
+  post_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  author_username: string;
+  author_display_name: string;
+  author_initials: string;
+  author_tone: string;
+  author_scout_title: string;
+  is_post_author: boolean;
+  can_delete: boolean;
+  is_verified_visitor: boolean;
+}
+
+export interface TopScoutItem {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_initials: string;
+  avatar_tone: string;
+  scout_title: string;
+  city_code: string;
+  district_name: string;
+  verified_checkins: number;
+  posts_count: number;
+  likes_received: number;
+  verified_reviews: number;
+}
+
+export interface FeedQueryParams {
+  city?: string;
+  tag?: string;
+  gameSlug?: string;
+  venueId?: string;
+  q?: string;
+  verifiedOnly?: boolean;
+  bookmarkedOnly?: boolean;
+  sort?: 'newest' | 'helpful' | 'verified';
+  limit?: number;
+  before?: string;
+  offset?: number;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 export type CrudAction = 'create' | 'read' | 'update' | 'delete';
@@ -462,12 +553,17 @@ export interface AdminPostItem {
   post_tag: 'review_quan' | 'tim_team' | 'highlight' | 'giai_phong_trao';
   content: string;
   likes_count: number;
+  comments_count?: number;
+  rating_stars?: number | null;
+  is_verified_visit?: boolean;
   is_hidden: boolean;
   created_at: string;
   author_username: string;
   author_display_name: string;
   game_short_name: string | null;
   venue_name: string | null;
+  report_count?: number;
+  report_reasons?: string | null;
 }
 
 export interface SystemErrorLog {

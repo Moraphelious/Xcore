@@ -1038,18 +1038,30 @@ export function AdminConsoleView({
                                 </td>
                                 <td style={{ maxWidth: 420 }}>
                                   <div style={{ fontSize: '0.83rem' }}>{p.content}</div>
-                                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                    {p.game_short_name || ''} {p.venue_name ? `· ${p.venue_name}` : ''}
+                                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                    {p.rating_stars ? <span>★ {p.rating_stars}/5</span> : null}
+                                    {p.is_verified_visit ? <span style={{ color: 'var(--reui-primary)' }}>✓ GPS Check-in</span> : null}
+                                    <span>❤️ {p.likes_count}</span>
+                                    <span>💬 {p.comments_count ?? 0}</span>
+                                    {p.game_short_name ? <span>· {p.game_short_name}</span> : null}
+                                    {p.venue_name ? <span>· {p.venue_name}</span> : null}
                                   </div>
                                 </td>
                                 <td>
-                                  <span
-                                    className={`v-badge ${
-                                      p.is_hidden ? 'v-badge-pending' : 'v-badge-emerald'
-                                    }`}
-                                  >
-                                    {p.is_hidden ? 'Đang ẩn' : 'Đang hiển thị'}
-                                  </span>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
+                                    <span
+                                      className={`v-badge ${
+                                        p.is_hidden ? 'v-badge-pending' : 'v-badge-emerald'
+                                      }`}
+                                    >
+                                      {p.is_hidden ? 'Đang ẩn' : 'Đang hiển thị'}
+                                    </span>
+                                    {(p.report_count ?? 0) > 0 && (
+                                      <span className="v-badge v-badge-danger" title={p.report_reasons || 'Báo cáo cộng đồng'}>
+                                        🚩 {p.report_count} báo cáo{p.report_reasons ? ` (${p.report_reasons})` : ''}
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td>
                                   <div style={{ display: 'flex', gap: '0.35rem' }}>

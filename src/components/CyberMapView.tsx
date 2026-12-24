@@ -6,6 +6,7 @@ import {
   Flame,
   LocateFixed,
   MapPin,
+  MessageSquare,
   Navigation,
   Plus,
   Search,
@@ -61,11 +62,13 @@ interface CyberMapViewProps {
   currentGamer: GamerProfile | null;
   games: GameCatalogItem[];
   externalOpenAddTick?: number;
+  externalPendingOnlyTick?: number;
   externalSelectedVenueId?: string | null;
   onClearExternalSelectedVenue?: () => void;
   onRefreshData: () => Promise<void>;
   onCreateLfgAtVenue: (venue: CyberVenue) => void;
   onViewLfgAtVenue?: (venueId: string) => void;
+  onViewPulseAtVenue?: (venueId: string) => void;
   onRequireAuth: (hint: string, mode?: 'login' | 'register') => void;
   onNotify: (msg: string, tone?: 'default' | 'blue-tick' | 'error') => void;
 }
@@ -85,16 +88,19 @@ export const CyberMapView = memo(function CyberMapView({
   currentGamer,
   games,
   externalOpenAddTick = 0,
+  externalPendingOnlyTick = 0,
   externalSelectedVenueId = null,
   onClearExternalSelectedVenue,
   onRefreshData,
   onCreateLfgAtVenue,
   onViewLfgAtVenue,
+  onViewPulseAtVenue,
   onRequireAuth,
   onNotify,
 }: CyberMapViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [cheapOnly, setCheapOnly] = useState(false);
   const [is24hOnly, setIs24hOnly] = useState(false);
   const [mobileLoungeOnly, setMobileLoungeOnly] = useState(false);
@@ -127,6 +133,14 @@ export const CyberMapView = memo(function CyberMapView({
       handleOpenAddModal();
     }
   }, [externalOpenAddTick]);
+
+  useEffect(() => {
+    if (externalPendingOnlyTick > 0) {
+      setPendingOnly(true);
+      setVerifiedOnly(false);
+      setSelectedPinId(null);
+    }
+  }, [externalPendingOnlyTick]);
 
   useEffect(() => {
     if (externalSelectedVenueId) {
@@ -176,6 +190,9 @@ export const CyberMapView = memo(function CyberMapView({
       ) {
         return false;
       }
+      if (pendingOnly && v.verification_status !== 'pending_review') {
+        return false;
+      }
       if (alleyFilter !== 'ALL' && v.alley_access_type !== alleyFilter) {
         return false;
       }
@@ -205,6 +222,7 @@ export const CyberMapView = memo(function CyberMapView({
     selectedCity,
     scaleFilter,
     verifiedOnly,
+    pendingOnly,
     alleyFilter,
     cheapOnly,
     is24hOnly,
@@ -396,9 +414,22 @@ export const CyberMapView = memo(function CyberMapView({
           <button
             type="button"
             className={`filter-chip ${verifiedOnly ? 'active' : ''}`}
-            onClick={() => setVerifiedOnly((v) => !v)}
+            onClick={() => {
+              setVerifiedOnly((v) => !v);
+              setPendingOnly(false);
+            }}
           >
             Tích Xanh ✓
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${pendingOnly ? 'active' : ''}`}
+            onClick={() => {
+              setPendingOnly((v) => !v);
+              setVerifiedOnly(false);
+            }}
+          >
+            Chờ GPS
           </button>
           <button
             type="button"
@@ -802,6 +833,19 @@ export const CyberMapView = memo(function CyberMapView({
                       >
                         <Flame size={14} color="var(--reui-amber)" />
                         Xem {selectedVenueDetail.open_lfg_count} kèo đang tuyển tại quán này
+                      </button>
+                    )}
+
+                    {onViewPulseAtVenue && (selectedVenueDetail.review_count ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        id="btn-venue-view-reviews"
+                        className="btn btn-ghost btn-sm"
+                        style={{ width: '100%' }}
+                        onClick={() => onViewPulseAtVenue(selectedVenueDetail.id)}
+                      >
+                        <MessageSquare size={14} />
+                        Xem {selectedVenueDetail.review_count} bài Review quán trên Bảng Tin
                       </button>
                     )}
                   </div>

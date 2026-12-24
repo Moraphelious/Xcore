@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { recordAuditLog } from '../utils/errorTracker.js';
 
 export const lfgRouter = Router();
 
@@ -400,92 +401,1246 @@ lfgRouter.get('/', async (req, res) => {
 });
 
 // Micro-Social Pulse Feed endpoints (kept above /:id to avoid route collision)
+const ALLOWED_POST_TAGS = new Set([
+  'review_quan',
+  'tim_team',
+  'highlight',
+  'giai_phong_trao',
+]);
+const ALLOWED_EXPERIENCE_TAGS = new Set([
+  'ping_muot',
+  'man_240hz',
+  'dieu_hoa_mat',
+  'khong_khoi_thuoc',
+  'wifi_mobile_on',
+  'de_gui_xe',
+  'ghe_em',
+  'phim_co_ngon',
+]);
+const ALLOWED_REPORT_REASONS = new Set([
+  'spam',
+  'fake_seeding',
+  'toxic',
+  'wrong_info',
+  'other',
+]);
+const MAX_IMAGE_DATA_URL_CHARS = 360_000;
+const FEED_RATE_LIMIT_PER_HOUR = 5;
+
+function validateFeedImageUrl(
+  raw: unknown
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Định dạng ảnh đính kèm không hợp lệ.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  if (trimmed.startsWith('data:image/')) {
+    if (!/^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+      return {
+        ok: false,
+        error: 'Ảnh đính kèm chỉ hỗ trợ định dạng WebP, JPEG hoặc PNG.',
+      };
+    }
+    if (trimmed.length > MAX_IMAGE_DATA_URL_CHARS) {
+      return {
+        ok: false,
+        error: 'Ảnh đính kèm vượt quá dung lượng cho phép (tối đa ~250KB sau khi nén).',
+      };
+    }
+    return { ok: true, value: trimmed };
+  }
+  if (/^https?:\/\/\S+$/i.test(trimmed) && trimmed.length <= 1000) {
+    return { ok: true, value: trimmed };
+  }
+  return {
+    ok: false,
+    error: 'URL ảnh không hợp lệ (cần https:// hoặc chọn ảnh trực tiếp từ thiết bị).',
+  };
+}
+
+function sanitizeExperienceTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<string>();
+  for (const item of raw) {
+    const code = String(item || '').trim();
+    if (ALLOWED_EXPERIENCE_TAGS.has(code)) {
+      unique.add(code);
+    }
+    if (unique.size >= 8) break;
+  }
+  return [...unique];
+}
+
+function hasModeratorPrivilege(req: {
+  authUser?: { role_code?: string; permissions?: Record<string, { update?: boolean; delete?: boolean }> };
+}): boolean {
+  if (!req.authUser) return false;
+  if (req.authUser.role_code === 'admin' || req.authUser.role_code === 'manager') {
+    return true;
+  }
+  return Boolean(
+    req.authUser.permissions?.social_posts?.delete || req.authUser.permissions?.social_posts?.update
+  );
+}
+
+async function checkAuthorVerifiedVenueVisit(
+  userId: string,
+  venueId: string | null
+): Promise<boolean> {
+  if (!venueId || !UUID_REGEX.test(venueId)) return false;
+  const check = await pool.query(
+    `SELECT 1 FROM venue_verifications
+     WHERE venue_id = $1::uuid AND user_id = $2::uuid AND is_gps_verified = TRUE
+     LIMIT 1`,
+    [venueId, userId]
+  );
+  return (check.rowCount ?? 0) > 0;
+}
+
+async function queryFeedPosts(options: {
+  viewerUserId: string | null;
+  postId?: string;
+  city?: string;
+  tag?: string;
+  gameSlug?: string;
+  venueId?: string;
+  q?: string;
+  verifiedOnly?: boolean;
+  bookmarkedOnly?: boolean;
+  sort?: string;
+  limit?: number;
+  before?: string;
+  offset?: number;
+  includeHiddenForOwnerOrAdmin?: boolean;
+  lat: number | null;
+  lng: number | null;
+}) {
+  const params: unknown[] = [];
+  const conds: string[] = [];
+
+  if (!options.includeHiddenForOwnerOrAdmin) {
+    conds.push('COALESCE(sp.is_hidden, FALSE) = FALSE');
+  }
+
+  let viewerIdx = 0;
+  if (options.viewerUserId && UUID_REGEX.test(options.viewerUserId)) {
+    params.push(options.viewerUserId);
+    viewerIdx = params.length;
+  }
+
+  const hasCoords =
+    options.lat !== null &&
+    options.lng !== null &&
+    Number.isFinite(options.lat) &&
+    Number.isFinite(options.lng);
+
+  let distanceSelect = 'NULL::float8 AS venue_distance_meters';
+  if (hasCoords) {
+    params.push(options.lng, options.lat);
+    const lngIdx = params.length - 1;
+    const latIdx = params.length;
+    distanceSelect = `CASE WHEN cv.location IS NOT NULL THEN ROUND(ST_Distance(cv.location, ST_SetSRID(ST_MakePoint($${lngIdx}::float8, $${latIdx}::float8), 4326)::geography)::numeric, 1)::float8 ELSE NULL END AS venue_distance_meters`;
+  }
+
+  if (options.postId) {
+    params.push(options.postId);
+    conds.push(`sp.id = $${params.length}::uuid`);
+  }
+  if (options.city && options.city !== 'ALL') {
+    params.push(options.city);
+    conds.push(`(u.city_code = $${params.length}::varchar OR cv.city_code = $${params.length}::varchar)`);
+  }
+  if (options.tag && options.tag !== 'ALL' && ALLOWED_POST_TAGS.has(options.tag)) {
+    params.push(options.tag);
+    conds.push(`sp.post_tag = $${params.length}::varchar`);
+  }
+  if (options.gameSlug && options.gameSlug !== 'ALL') {
+    params.push(options.gameSlug);
+    conds.push(`sp.game_slug = $${params.length}::varchar`);
+  }
+  if (options.venueId && UUID_REGEX.test(options.venueId)) {
+    params.push(options.venueId);
+    conds.push(`sp.venue_id = $${params.length}::uuid`);
+  }
+  if (options.q && options.q.trim()) {
+    params.push(`%${options.q.trim()}%`);
+    const qIdx = params.length;
+    conds.push(
+      `(sp.content ILIKE $${qIdx}::text OR COALESCE(cv.name, '') ILIKE $${qIdx}::text OR COALESCE(cv.district_name, '') ILIKE $${qIdx}::text OR COALESCE(cv.street_address, '') ILIKE $${qIdx}::text OR u.display_name ILIKE $${qIdx}::text OR u.username ILIKE $${qIdx}::text OR COALESCE(gc.short_name, '') ILIKE $${qIdx}::text OR COALESCE(gc.name, '') ILIKE $${qIdx}::text)`
+    );
+  }
+  if (options.verifiedOnly) {
+    conds.push('COALESCE(sp.is_verified_visit, FALSE) = TRUE');
+  }
+  if (options.bookmarkedOnly) {
+    if (!viewerIdx) {
+      return { rows: [], hasMore: false, nextCursor: null };
+    }
+    conds.push(
+      `EXISTS (SELECT 1 FROM social_post_bookmarks spb_f WHERE spb_f.post_id = sp.id AND spb_f.user_id = $${viewerIdx}::uuid)`
+    );
+  }
+
+  const sortMode =
+    options.sort === 'helpful' || options.sort === 'verified' ? options.sort : 'newest';
+
+  if (sortMode === 'newest' && options.before) {
+    const parts = options.before.split('|');
+    const tsRaw = parts[0];
+    const idRaw = parts[1];
+    const parsedTs = new Date(tsRaw);
+    if (!Number.isNaN(parsedTs.getTime())) {
+      if (idRaw && UUID_REGEX.test(idRaw)) {
+        params.push(parsedTs.toISOString(), idRaw);
+        const tsIdx = params.length - 1;
+        const idIdx = params.length;
+        conds.push(`(sp.created_at, sp.id) < ($${tsIdx}::timestamptz, $${idIdx}::uuid)`);
+      } else {
+        params.push(parsedTs.toISOString());
+        conds.push(`sp.created_at < $${params.length}::timestamptz`);
+      }
+    }
+  }
+
+  const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+
+  const orderBy =
+    sortMode === 'helpful'
+      ? 'ORDER BY sp.likes_count DESC, COALESCE(sp.comments_count, 0) DESC, sp.created_at DESC, sp.id DESC'
+      : sortMode === 'verified'
+        ? 'ORDER BY COALESCE(sp.is_verified_visit, FALSE) DESC, sp.likes_count DESC, sp.created_at DESC, sp.id DESC'
+        : 'ORDER BY sp.created_at DESC, sp.id DESC';
+
+  const limit = Math.min(50, Math.max(1, options.limit ?? 15));
+  params.push(limit + 1);
+  const limitIdx = params.length;
+
+  let offsetClause = '';
+  if (sortMode !== 'newest' && options.offset && options.offset > 0) {
+    params.push(Math.max(0, options.offset));
+    offsetClause = `OFFSET $${params.length}::int`;
+  }
+
+  const viewerCols = viewerIdx
+    ? `EXISTS (SELECT 1 FROM social_post_likes spl WHERE spl.post_id = sp.id AND spl.user_id = $${viewerIdx}::uuid) AS liked_by_me,
+       EXISTS (SELECT 1 FROM social_post_bookmarks spb WHERE spb.post_id = sp.id AND spb.user_id = $${viewerIdx}::uuid) AS bookmarked_by_me,
+       (sp.author_id = $${viewerIdx}::uuid) AS is_author`
+    : `FALSE AS liked_by_me,
+       FALSE AS bookmarked_by_me,
+       FALSE AS is_author`;
+
+  const result = await pool.query(
+    `SELECT
+      sp.id,
+      sp.author_id,
+      sp.post_tag,
+      sp.content,
+      sp.rating_stars,
+      sp.reported_price_vnd,
+      COALESCE(sp.experience_tags, '{}') AS experience_tags,
+      sp.image_url,
+      sp.linked_party_id,
+      COALESCE(sp.is_verified_visit, FALSE) AS is_verified_visit,
+      sp.likes_count,
+      COALESCE(sp.comments_count, 0) AS comments_count,
+      COALESCE(sp.is_hidden, FALSE) AS is_hidden,
+      sp.updated_at,
+      sp.created_at,
+      TO_CHAR(sp.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor,
+      ${viewerCols},
+      u.username AS author_username,
+      u.display_name AS author_display_name,
+      u.avatar_initials AS author_initials,
+      u.avatar_tone AS author_tone,
+      u.scout_title AS author_scout_title,
+      COALESCE(u.lfg_completed_count, 0) AS author_lfg_completed_count,
+      COALESCE(u.lfg_commend_count, 0) AS author_lfg_commend_count,
+      sp.game_slug,
+      gc.short_name AS game_short_name,
+      gc.name AS game_name,
+      gc.platform AS game_platform,
+      cv.id AS venue_id,
+      cv.name AS venue_name,
+      cv.district_name AS venue_district,
+      cv.city_code AS venue_city,
+      cv.verification_status AS venue_verification_status,
+      cv.min_price_vnd AS venue_min_price_vnd,
+      cv.max_price_vnd AS venue_max_price_vnd,
+      CASE WHEN cv.location IS NOT NULL THEN ST_Y(cv.location::geometry)::float8 ELSE NULL END AS venue_lat,
+      CASE WHEN cv.location IS NOT NULL THEN ST_X(cv.location::geometry)::float8 ELSE NULL END AS venue_lng,
+      ${distanceSelect},
+      CASE
+        WHEN lp.id IS NOT NULL THEN json_build_object(
+          'id', lp.id,
+          'title', lp.title,
+          'game_slug', lp.game_slug,
+          'game_short_name', COALESCE(lpgc.short_name, lp.game_slug),
+          'game_platform', COALESCE(lpgc.platform, 'PC'),
+          'mode_label', lp.mode_label,
+          'max_slots', lp.max_slots,
+          'joined_count', COALESCE((
+            SELECT COUNT(*)::int FROM lfg_members lm
+            WHERE lm.party_id = lp.id AND lm.member_status = 'joined'
+          ), 1),
+          'status', lp.status,
+          'scheduled_label', lp.scheduled_label,
+          'is_instant_now', COALESCE(lp.is_instant_now, FALSE)
+        )
+        ELSE NULL
+      END AS linked_party
+    FROM social_posts sp
+    JOIN users u ON u.id = sp.author_id
+    LEFT JOIN game_catalog gc ON gc.slug = sp.game_slug
+    LEFT JOIN cyber_venues cv ON cv.id = sp.venue_id
+    LEFT JOIN lfg_parties lp ON lp.id = sp.linked_party_id
+    LEFT JOIN game_catalog lpgc ON lpgc.slug = lp.game_slug
+    ${where}
+    ${orderBy}
+    LIMIT $${limitIdx}::int
+    ${offsetClause}`,
+    params
+  );
+
+  const hasMore = result.rows.length > limit;
+  const rows = hasMore ? result.rows.slice(0, limit) : result.rows;
+  const lastRow = rows[rows.length - 1];
+  const nextCursor =
+    hasMore && sortMode === 'newest' && lastRow
+      ? `${lastRow.created_at_cursor}|${lastRow.id}`
+      : null;
+
+  return { rows, hasMore, nextCursor };
+}
+
+async function queryTopScouts(city?: string) {
+  const params: unknown[] = [];
+  let cityFilter = '';
+  if (city && city !== 'ALL') {
+    params.push(city);
+    cityFilter = 'AND u.city_code = $1::varchar';
+  }
+  const result = await pool.query(
+    `SELECT
+      u.id,
+      u.username,
+      u.display_name,
+      u.avatar_initials,
+      u.avatar_tone,
+      u.scout_title,
+      u.city_code,
+      u.district_name,
+      COALESCE(vv_agg.verified_checkins, 0)::int AS verified_checkins,
+      COALESCE(sp_agg.posts_count, 0)::int AS posts_count,
+      COALESCE(sp_agg.likes_received, 0)::int AS likes_received,
+      COALESCE(sp_agg.verified_reviews, 0)::int AS verified_reviews
+    FROM users u
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS verified_checkins
+      FROM venue_verifications vv
+      WHERE vv.user_id = u.id AND vv.is_gps_verified = TRUE
+    ) vv_agg ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT
+        COUNT(*)::int AS posts_count,
+        COALESCE(SUM(sp.likes_count), 0)::int AS likes_received,
+        COUNT(*) FILTER (WHERE COALESCE(sp.is_verified_visit, FALSE) = TRUE)::int AS verified_reviews
+      FROM social_posts sp
+      WHERE sp.author_id = u.id AND COALESCE(sp.is_hidden, FALSE) = FALSE
+    ) sp_agg ON TRUE
+    WHERE u.is_active = TRUE
+      AND (COALESCE(vv_agg.verified_checkins, 0) > 0 OR COALESCE(sp_agg.posts_count, 0) > 0)
+      ${cityFilter}
+    ORDER BY
+      (COALESCE(vv_agg.verified_checkins, 0) * 5 + COALESCE(sp_agg.verified_reviews, 0) * 3 + COALESCE(sp_agg.likes_received, 0) + COALESCE(sp_agg.posts_count, 0) * 2) DESC,
+      COALESCE(vv_agg.verified_checkins, 0) DESC,
+      u.karma_score DESC,
+      u.trust_weight DESC
+    LIMIT 3`,
+    params
+  );
+  return result.rows;
+}
+
 lfgRouter.get('/feed/posts', async (req, res) => {
   try {
-    const { city } = req.query;
-    const params: unknown[] = [];
-    const conds: string[] = ['COALESCE(sp.is_hidden, FALSE) = FALSE'];
-    if (city && city !== 'ALL') {
-      params.push(String(city));
-      conds.push(`(u.city_code = $1 OR cv.city_code = $1)`);
-    }
-    const where = `WHERE ${conds.join(' AND ')}`;
+    const city = req.query.city ? String(req.query.city) : undefined;
+    const tag = req.query.tag ? String(req.query.tag) : undefined;
+    const gameSlug = req.query.gameSlug ? String(req.query.gameSlug) : undefined;
+    const venueId = req.query.venueId ? String(req.query.venueId) : undefined;
+    const q = req.query.q ? String(req.query.q) : undefined;
+    const verifiedOnly =
+      req.query.verifiedOnly === 'true' || req.query.verifiedOnly === '1';
+    const bookmarkedOnly =
+      req.query.bookmarkedOnly === 'true' || req.query.bookmarkedOnly === '1';
+    const sort = req.query.sort ? String(req.query.sort) : 'newest';
+    const before = req.query.before ? String(req.query.before) : undefined;
+    const offset = req.query.offset ? Number(req.query.offset) : 0;
+    const limit = req.query.limit ? Number(req.query.limit) : 15;
+    const rawLat = req.query.lat ? Number(req.query.lat) : req.authUser?.home_lat ?? null;
+    const rawLng = req.query.lng ? Number(req.query.lng) : req.authUser?.home_lng ?? null;
+    const viewerUserId = req.authUser?.id || null;
 
-    const result = await pool.query(
-      `SELECT
-        sp.id,
-        sp.post_tag,
-        sp.content,
-        sp.likes_count,
-        sp.created_at,
-        u.username AS author_username,
-        u.display_name AS author_display_name,
-        u.avatar_initials AS author_initials,
-        u.avatar_tone AS author_tone,
-        u.scout_title AS author_scout_title,
-        gc.short_name AS game_short_name,
-        gc.platform AS game_platform,
-        cv.id AS venue_id,
-        cv.name AS venue_name,
-        cv.district_name AS venue_district,
-        cv.city_code AS venue_city,
-        cv.verification_status AS venue_verification_status
-      FROM social_posts sp
-      JOIN users u ON u.id = sp.author_id
-      LEFT JOIN game_catalog gc ON gc.slug = sp.game_slug
-      LEFT JOIN cyber_venues cv ON cv.id = sp.venue_id
-      ${where}
-      ORDER BY sp.created_at DESC
-      LIMIT 30`,
-      params
-    );
+    const [feedRes, topScouts, verifiedVisitsRes] = await Promise.all([
+      queryFeedPosts({
+        viewerUserId,
+        city,
+        tag,
+        gameSlug,
+        venueId,
+        q,
+        verifiedOnly,
+        bookmarkedOnly,
+        sort,
+        limit,
+        before,
+        offset,
+        lat: rawLat !== null && Number.isFinite(rawLat) ? rawLat : null,
+        lng: rawLng !== null && Number.isFinite(rawLng) ? rawLng : null,
+      }),
+      queryTopScouts(city),
+      viewerUserId
+        ? pool.query(
+            `SELECT DISTINCT venue_id FROM venue_verifications WHERE user_id = $1::uuid AND is_gps_verified = TRUE`,
+            [viewerUserId]
+          )
+        : Promise.resolve({ rows: [] as Array<{ venue_id: string }> }),
+    ]);
 
-    res.json({ posts: result.rows });
+    res.json({
+      posts: feedRes.rows,
+      nextCursor: feedRes.nextCursor,
+      hasMore: feedRes.hasMore,
+      topScouts,
+      myVerifiedVenueIds: verifiedVisitsRes.rows.map((r) => r.venue_id),
+    });
   } catch (err) {
     console.error('Error fetching feed:', err);
     res.status(500).json({ error: 'Không tải được bảng tin cộng đồng.' });
   }
 });
 
-lfgRouter.post('/feed/posts', async (req, res) => {
+lfgRouter.get('/feed/posts/:id', async (req, res) => {
   try {
-    const { authorId, gameSlug, venueId, postTag, content } = req.body;
-    const effectiveAuthorId = req.authUser?.id || authorId;
-    if (!effectiveAuthorId || !content || !String(content).trim()) {
-      res.status(400).json({ error: 'Nội dung bài đăng không được để trống.' });
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+    const rawLat = req.query.lat ? Number(req.query.lat) : req.authUser?.home_lat ?? null;
+    const rawLng = req.query.lng ? Number(req.query.lng) : req.authUser?.home_lng ?? null;
+    const viewerUserId = req.authUser?.id || null;
+
+    const feedRes = await queryFeedPosts({
+      viewerUserId,
+      postId,
+      includeHiddenForOwnerOrAdmin: true,
+      limit: 1,
+      lat: rawLat !== null && Number.isFinite(rawLat) ? rawLat : null,
+      lng: rawLng !== null && Number.isFinite(rawLng) ? rawLng : null,
+    });
+
+    const post = feedRes.rows[0];
+    if (!post) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+    if (post.is_hidden && !post.is_author && !hasModeratorPrivilege(req)) {
+      res.status(404).json({ error: 'Bài viết không tồn tại hoặc đang bị tạm ẩn.' });
       return;
     }
 
+    res.json({ post });
+  } catch (err) {
+    console.error('Error fetching single post:', err);
+    res.status(500).json({ error: 'Không tải được chi tiết bài viết.' });
+  }
+});
+
+lfgRouter.post('/feed/posts', async (req, res) => {
+  try {
+    const effectiveAuthorId = req.authUser?.id;
+    if (!effectiveAuthorId) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để đăng bài lên Bảng Tin.' });
+      return;
+    }
+
+    const {
+      gameSlug,
+      venueId,
+      postTag,
+      content,
+      ratingStars,
+      reportedPriceVnd,
+      experienceTags,
+      imageUrl,
+      linkedPartyId,
+    } = req.body;
+
+    const trimmedContent = typeof content === 'string' ? content.trim() : '';
+    if (trimmedContent.length < 10 || trimmedContent.length > 1500) {
+      res.status(400).json({ error: 'Nội dung bài viết cần từ 10 đến 1.500 ký tự.' });
+      return;
+    }
+
+    const normalizedTag = postTag ? String(postTag) : 'review_quan';
+    if (!ALLOWED_POST_TAGS.has(normalizedTag)) {
+      res.status(400).json({ error: 'Loại bài viết không hợp lệ.' });
+      return;
+    }
+
+    let parsedRating: number | null = null;
+    if (ratingStars !== undefined && ratingStars !== null && ratingStars !== '') {
+      const n = Number(ratingStars);
+      if (!Number.isInteger(n) || n < 1 || n > 5) {
+        res.status(400).json({ error: 'Số sao đánh giá phải từ 1 đến 5.' });
+        return;
+      }
+      parsedRating = n;
+    }
+
+    let parsedPrice: number | null = null;
+    if (
+      reportedPriceVnd !== undefined &&
+      reportedPriceVnd !== null &&
+      reportedPriceVnd !== ''
+    ) {
+      const p = Math.round(Number(reportedPriceVnd));
+      if (!Number.isFinite(p) || p < 0 || p > 500_000) {
+        res.status(400).json({ error: 'Giá giờ chơi phải nằm trong khoảng 0 - 500.000đ.' });
+        return;
+      }
+      parsedPrice = p;
+    }
+
+    const imgCheck = validateFeedImageUrl(imageUrl);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
+    }
+
+    let normalizedVenueId: string | null = null;
+    if (venueId) {
+      const vStr = String(venueId);
+      if (!UUID_REGEX.test(vStr)) {
+        res.status(400).json({ error: 'Quán nét được chọn không hợp lệ.' });
+        return;
+      }
+      const venueExists = await pool.query(
+        `SELECT 1 FROM cyber_venues WHERE id = $1::uuid LIMIT 1`,
+        [vStr]
+      );
+      if ((venueExists.rowCount ?? 0) === 0) {
+        res.status(400).json({ error: 'Không tìm thấy quán nét đã chọn.' });
+        return;
+      }
+      normalizedVenueId = vStr;
+    }
+
+    let normalizedPartyId: string | null = null;
+    if (linkedPartyId) {
+      const pStr = String(linkedPartyId);
+      if (!UUID_REGEX.test(pStr)) {
+        res.status(400).json({ error: 'Phòng LFG đính kèm không hợp lệ.' });
+        return;
+      }
+      const partyExists = await pool.query(
+        `SELECT 1 FROM lfg_parties WHERE id = $1::uuid LIMIT 1`,
+        [pStr]
+      );
+      if ((partyExists.rowCount ?? 0) === 0) {
+        res.status(400).json({ error: 'Không tìm thấy phòng LFG đính kèm.' });
+        return;
+      }
+      normalizedPartyId = pStr;
+    }
+
+    let normalizedGameSlug: string | null = null;
+    if (gameSlug) {
+      const gStr = String(gameSlug).trim();
+      const gameExists = await pool.query(
+        `SELECT slug FROM game_catalog WHERE slug = $1::varchar LIMIT 1`,
+        [gStr]
+      );
+      if ((gameExists.rowCount ?? 0) === 0) {
+        res.status(400).json({ error: 'Tựa game được chọn không tồn tại.' });
+        return;
+      }
+      normalizedGameSlug = gStr;
+    }
+
+    // Anti-spam rate limit: max 5 posts per hour per account
+    const rateRes = await pool.query(
+      `SELECT COUNT(*)::int AS cnt
+       FROM social_posts
+       WHERE author_id = $1::uuid AND created_at > NOW() - INTERVAL '1 hour'`,
+      [effectiveAuthorId]
+    );
+    if ((rateRes.rows[0]?.cnt ?? 0) >= FEED_RATE_LIMIT_PER_HOUR) {
+      res.status(429).json({
+        error: `Bạn đã đăng tối đa ${FEED_RATE_LIMIT_PER_HOUR} bài trong 1 giờ qua. Vui lòng thử lại sau.`,
+      });
+      return;
+    }
+
+    const cleanTags = sanitizeExperienceTags(experienceTags);
+    const isVerifiedVisit = await checkAuthorVerifiedVenueVisit(
+      effectiveAuthorId,
+      normalizedVenueId
+    );
+
     const insertRes = await pool.query(
-      `INSERT INTO social_posts (author_id, game_slug, venue_id, post_tag, content)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO social_posts (
+         author_id, game_slug, venue_id, post_tag, content,
+         rating_stars, reported_price_vnd, experience_tags,
+         image_url, linked_party_id, is_verified_visit
+       )
+       VALUES ($1::uuid, $2::varchar, $3::uuid, $4::varchar, $5::text, $6::smallint, $7::int, $8::text[], $9::text, $10::uuid, $11::boolean)
        RETURNING id`,
       [
         effectiveAuthorId,
-        gameSlug || null,
-        venueId || null,
-        postTag || 'review_quan',
-        String(content).trim(),
+        normalizedGameSlug,
+        normalizedVenueId,
+        normalizedTag,
+        trimmedContent,
+        parsedRating,
+        parsedPrice,
+        cleanTags,
+        imgCheck.value,
+        normalizedPartyId,
+        isVerifiedVisit,
       ]
     );
 
-    res.status(201).json({ postId: insertRes.rows[0].id });
+    const newPostId = insertRes.rows[0].id;
+    const hydrated = await queryFeedPosts({
+      viewerUserId: effectiveAuthorId,
+      postId: newPostId,
+      includeHiddenForOwnerOrAdmin: true,
+      limit: 1,
+      lat: req.authUser?.home_lat ?? null,
+      lng: req.authUser?.home_lng ?? null,
+    });
+
+    res.status(201).json({
+      postId: newPostId,
+      post: hydrated.rows[0] ?? null,
+    });
   } catch (err) {
     console.error('Error creating post:', err);
     res.status(500).json({ error: 'Không đăng được bài viết.' });
   }
 });
 
-lfgRouter.post('/feed/posts/:id/like', async (req, res) => {
+lfgRouter.patch('/feed/posts/:id', async (req, res) => {
   try {
-    const result = await pool.query(
-      `UPDATE social_posts SET likes_count = likes_count + 1 WHERE id = $1 RETURNING likes_count`,
-      [req.params.id]
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để chỉnh sửa bài viết.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const existing = await pool.query(
+      `SELECT id, author_id, post_tag, game_slug, venue_id, content, rating_stars,
+              reported_price_vnd, experience_tags, image_url, linked_party_id
+       FROM social_posts
+       WHERE id = $1::uuid`,
+      [postId]
     );
-    res.json({ likesCount: result.rows[0]?.likes_count ?? 0 });
+    if ((existing.rowCount ?? 0) === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+    const prev = existing.rows[0];
+    const isAdmin = hasModeratorPrivilege(req);
+    if (prev.author_id !== req.authUser.id && !isAdmin) {
+      res.status(403).json({ error: 'Bạn chỉ có thể chỉnh sửa bài viết của chính mình.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const nextContent =
+      body.content !== undefined ? String(body.content).trim() : String(prev.content);
+    if (nextContent.length < 10 || nextContent.length > 1500) {
+      res.status(400).json({ error: 'Nội dung bài viết cần từ 10 đến 1.500 ký tự.' });
+      return;
+    }
+
+    const nextTag = body.postTag !== undefined ? String(body.postTag) : String(prev.post_tag);
+    if (!ALLOWED_POST_TAGS.has(nextTag)) {
+      res.status(400).json({ error: 'Loại bài viết không hợp lệ.' });
+      return;
+    }
+
+    let nextRating: number | null = prev.rating_stars;
+    if (body.ratingStars !== undefined) {
+      if (body.ratingStars === null || body.ratingStars === '') {
+        nextRating = null;
+      } else {
+        const n = Number(body.ratingStars);
+        if (!Number.isInteger(n) || n < 1 || n > 5) {
+          res.status(400).json({ error: 'Số sao đánh giá phải từ 1 đến 5.' });
+          return;
+        }
+        nextRating = n;
+      }
+    }
+
+    let nextPrice: number | null = prev.reported_price_vnd;
+    if (body.reportedPriceVnd !== undefined) {
+      if (body.reportedPriceVnd === null || body.reportedPriceVnd === '') {
+        nextPrice = null;
+      } else {
+        const p = Math.round(Number(body.reportedPriceVnd));
+        if (!Number.isFinite(p) || p < 0 || p > 500_000) {
+          res.status(400).json({ error: 'Giá giờ chơi phải nằm trong khoảng 0 - 500.000đ.' });
+          return;
+        }
+        nextPrice = p;
+      }
+    }
+
+    let nextImageUrl: string | null = prev.image_url;
+    if (body.imageUrl !== undefined) {
+      const imgCheck = validateFeedImageUrl(body.imageUrl);
+      if (!imgCheck.ok) {
+        res.status(400).json({ error: imgCheck.error });
+        return;
+      }
+      nextImageUrl = imgCheck.value;
+    }
+
+    let nextVenueId: string | null = prev.venue_id;
+    if (body.venueId !== undefined) {
+      if (!body.venueId) {
+        nextVenueId = null;
+      } else if (!UUID_REGEX.test(String(body.venueId))) {
+        res.status(400).json({ error: 'Quán nét được chọn không hợp lệ.' });
+        return;
+      } else {
+        nextVenueId = String(body.venueId);
+      }
+    }
+
+    let nextGameSlug: string | null = prev.game_slug;
+    if (body.gameSlug !== undefined) {
+      nextGameSlug = body.gameSlug ? String(body.gameSlug).trim() : null;
+    }
+
+    let nextLinkedPartyId: string | null = prev.linked_party_id;
+    if (body.linkedPartyId !== undefined) {
+      if (!body.linkedPartyId) {
+        nextLinkedPartyId = null;
+      } else if (!UUID_REGEX.test(String(body.linkedPartyId))) {
+        res.status(400).json({ error: 'Phòng LFG đính kèm không hợp lệ.' });
+        return;
+      } else {
+        nextLinkedPartyId = String(body.linkedPartyId);
+      }
+    }
+
+    const nextExpTags =
+      body.experienceTags !== undefined
+        ? sanitizeExperienceTags(body.experienceTags)
+        : prev.experience_tags || [];
+    const nextVerifiedVisit = await checkAuthorVerifiedVenueVisit(prev.author_id, nextVenueId);
+
+    await pool.query(
+      `UPDATE social_posts
+       SET post_tag = $2::varchar,
+           game_slug = $3::varchar,
+           venue_id = $4::uuid,
+           content = $5::text,
+           rating_stars = $6::smallint,
+           reported_price_vnd = $7::int,
+           experience_tags = $8::text[],
+           image_url = $9::text,
+           linked_party_id = $10::uuid,
+           is_verified_visit = $11::boolean,
+           updated_at = NOW()
+       WHERE id = $1::uuid`,
+      [
+        postId,
+        nextTag,
+        nextGameSlug,
+        nextVenueId,
+        nextContent,
+        nextRating,
+        nextPrice,
+        nextExpTags,
+        nextImageUrl,
+        nextLinkedPartyId,
+        nextVerifiedVisit,
+      ]
+    );
+
+    if (prev.author_id !== req.authUser.id && isAdmin) {
+      await recordAuditLog({
+        actorUserId: req.authUser.id,
+        actorUsername: req.authUser.username,
+        action: 'EDIT_SOCIAL_POST',
+        featureCode: 'social_posts',
+        targetId: postId,
+        requestId: req.requestId,
+      });
+    }
+
+    const hydrated = await queryFeedPosts({
+      viewerUserId: req.authUser.id,
+      postId,
+      includeHiddenForOwnerOrAdmin: true,
+      limit: 1,
+      lat: req.authUser.home_lat ?? null,
+      lng: req.authUser.home_lng ?? null,
+    });
+
+    res.json({ post: hydrated.rows[0] ?? null });
   } catch (err) {
-    console.error('Error liking post:', err);
-    res.status(500).json({ error: 'Không thể thả tim bài viết.' });
+    console.error('Error updating post:', err);
+    res.status(500).json({ error: 'Không thể cập nhật bài viết.' });
+  }
+});
+
+lfgRouter.delete('/feed/posts/:id', async (req, res) => {
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để xóa bài viết.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const existing = await pool.query(
+      `SELECT id, author_id FROM social_posts WHERE id = $1::uuid`,
+      [postId]
+    );
+    if ((existing.rowCount ?? 0) === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+    const isAdmin = hasModeratorPrivilege(req);
+    if (existing.rows[0].author_id !== req.authUser.id && !isAdmin) {
+      res.status(403).json({ error: 'Bạn chỉ có thể xóa bài viết của chính mình.' });
+      return;
+    }
+
+    await pool.query(`DELETE FROM social_posts WHERE id = $1::uuid`, [postId]);
+
+    if (existing.rows[0].author_id !== req.authUser.id && isAdmin) {
+      await recordAuditLog({
+        actorUserId: req.authUser.id,
+        actorUsername: req.authUser.username,
+        action: 'DELETE_SOCIAL_POST',
+        featureCode: 'social_posts',
+        targetId: postId,
+        requestId: req.requestId,
+      });
+    }
+
+    res.json({ deleted: true, id: postId });
+  } catch (err) {
+    console.error('Error deleting post:', err);
+    res.status(500).json({ error: 'Không thể xóa bài viết.' });
+  }
+});
+
+lfgRouter.post('/feed/posts/:id/like', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để thả tim Hữu ích.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    await client.query('BEGIN');
+    const postCheck = await client.query(
+      `SELECT id FROM social_posts WHERE id = $1::uuid`,
+      [postId]
+    );
+    if ((postCheck.rowCount ?? 0) === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const deleted = await client.query(
+      `DELETE FROM social_post_likes WHERE post_id = $1::uuid AND user_id = $2::uuid RETURNING post_id`,
+      [postId, req.authUser.id]
+    );
+    let liked = false;
+    if ((deleted.rowCount ?? 0) === 0) {
+      await client.query(
+        `INSERT INTO social_post_likes (post_id, user_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+        [postId, req.authUser.id]
+      );
+      liked = true;
+    }
+
+    const countRes = await client.query(
+      `UPDATE social_posts
+       SET likes_count = (SELECT COUNT(*)::int FROM social_post_likes WHERE post_id = $1::uuid)
+       WHERE id = $1::uuid
+       RETURNING likes_count`,
+      [postId]
+    );
+    await client.query('COMMIT');
+
+    res.json({
+      liked,
+      likesCount: countRes.rows[0]?.likes_count ?? 0,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error toggling like:', err);
+    res.status(500).json({ error: 'Không thể cập nhật lượt Hữu ích.' });
+  } finally {
+    client.release();
+  }
+});
+
+lfgRouter.post('/feed/posts/:id/bookmark', async (req, res) => {
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để lưu bài viết.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const exists = await pool.query(`SELECT id FROM social_posts WHERE id = $1::uuid`, [postId]);
+    if ((exists.rowCount ?? 0) === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const deleted = await pool.query(
+      `DELETE FROM social_post_bookmarks WHERE post_id = $1::uuid AND user_id = $2::uuid RETURNING post_id`,
+      [postId, req.authUser.id]
+    );
+    let bookmarked = false;
+    if ((deleted.rowCount ?? 0) === 0) {
+      await pool.query(
+        `INSERT INTO social_post_bookmarks (post_id, user_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+        [postId, req.authUser.id]
+      );
+      bookmarked = true;
+    }
+
+    res.json({ bookmarked });
+  } catch (err) {
+    console.error('Error toggling bookmark:', err);
+    res.status(500).json({ error: 'Không thể lưu/bỏ lưu bài viết.' });
+  }
+});
+
+lfgRouter.get('/feed/posts/:id/comments', async (req, res) => {
+  try {
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const postRes = await pool.query(
+      `SELECT id, author_id, venue_id FROM social_posts WHERE id = $1::uuid`,
+      [postId]
+    );
+    if ((postRes.rowCount ?? 0) === 0) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const viewerId = req.authUser?.id || null;
+    const isAdmin = hasModeratorPrivilege(req);
+    const postAuthorId = postRes.rows[0].author_id;
+    const postVenueId = postRes.rows[0].venue_id;
+
+    const params: unknown[] = [postId, postAuthorId];
+    let canDeleteExpr = isAdmin ? 'TRUE' : 'FALSE';
+    if (viewerId && !isAdmin) {
+      params.push(viewerId);
+      const vIdx = params.length;
+      canDeleteExpr = `(spc.user_id = $${vIdx}::uuid OR $2::uuid = $${vIdx}::uuid)`;
+    }
+
+    let verifiedVisitorExpr = 'FALSE';
+    if (postVenueId) {
+      params.push(postVenueId);
+      verifiedVisitorExpr = `EXISTS (
+        SELECT 1 FROM venue_verifications vv
+        WHERE vv.venue_id = $${params.length}::uuid
+          AND vv.user_id = spc.user_id
+          AND vv.is_gps_verified = TRUE
+      )`;
+    }
+
+    const result = await pool.query(
+      `SELECT
+        spc.id,
+        spc.post_id,
+        spc.user_id,
+        spc.content,
+        spc.created_at,
+        u.username AS author_username,
+        u.display_name AS author_display_name,
+        u.avatar_initials AS author_initials,
+        u.avatar_tone AS author_tone,
+        u.scout_title AS author_scout_title,
+        (spc.user_id = $2::uuid) AS is_post_author,
+        ${canDeleteExpr} AS can_delete,
+        ${verifiedVisitorExpr} AS is_verified_visitor
+      FROM social_post_comments spc
+      JOIN users u ON u.id = spc.user_id
+      WHERE spc.post_id = $1::uuid AND COALESCE(spc.is_hidden, FALSE) = FALSE
+      ORDER BY spc.created_at ASC`,
+      params
+    );
+
+    res.json({ comments: result.rows });
+  } catch (err) {
+    console.error('Error fetching post comments:', err);
+    res.status(500).json({ error: 'Không tải được bình luận.' });
+  }
+});
+
+lfgRouter.post('/feed/posts/:id/comments', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để bình luận.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    if (content.length < 2 || content.length > 500) {
+      res.status(400).json({ error: 'Bình luận cần từ 2 đến 500 ký tự.' });
+      return;
+    }
+
+    await client.query('BEGIN');
+    const postRes = await client.query(
+      `SELECT id, author_id, venue_id, is_hidden FROM social_posts WHERE id = $1::uuid`,
+      [postId]
+    );
+    if ((postRes.rowCount ?? 0) === 0 || postRes.rows[0].is_hidden) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Bài viết không tồn tại hoặc đã bị ẩn.' });
+      return;
+    }
+
+    const insertRes = await client.query(
+      `INSERT INTO social_post_comments (post_id, user_id, content)
+       VALUES ($1::uuid, $2::uuid, $3::text)
+       RETURNING id, post_id, user_id, content, created_at`,
+      [postId, req.authUser.id, content]
+    );
+
+    const countRes = await client.query(
+      `UPDATE social_posts
+       SET comments_count = (
+         SELECT COUNT(*)::int FROM social_post_comments
+         WHERE post_id = $1::uuid AND COALESCE(is_hidden, FALSE) = FALSE
+       )
+       WHERE id = $1::uuid
+       RETURNING comments_count`,
+      [postId]
+    );
+
+    let isVerifiedVisitor = false;
+    if (postRes.rows[0].venue_id) {
+      const vvRes = await client.query(
+        `SELECT 1 FROM venue_verifications
+         WHERE venue_id = $1::uuid AND user_id = $2::uuid AND is_gps_verified = TRUE
+         LIMIT 1`,
+        [postRes.rows[0].venue_id, req.authUser.id]
+      );
+      isVerifiedVisitor = (vvRes.rowCount ?? 0) > 0;
+    }
+
+    await client.query('COMMIT');
+
+    const row = insertRes.rows[0];
+    res.status(201).json({
+      comment: {
+        ...row,
+        author_username: req.authUser.username,
+        author_display_name: req.authUser.display_name,
+        author_initials: req.authUser.avatar_initials,
+        author_tone: req.authUser.avatar_tone,
+        author_scout_title: req.authUser.scout_title,
+        is_post_author: postRes.rows[0].author_id === req.authUser.id,
+        can_delete: true,
+        is_verified_visitor: isVerifiedVisitor,
+      },
+      commentsCount: countRes.rows[0]?.comments_count ?? 0,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error posting comment:', err);
+    res.status(500).json({ error: 'Không gửi được bình luận.' });
+  } finally {
+    client.release();
+  }
+});
+
+lfgRouter.delete('/feed/comments/:commentId', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để xóa bình luận.' });
+      return;
+    }
+    const commentId = String(req.params.commentId);
+    if (!UUID_REGEX.test(commentId)) {
+      res.status(404).json({ error: 'Không tìm thấy bình luận.' });
+      return;
+    }
+
+    await client.query('BEGIN');
+    const cRes = await client.query(
+      `SELECT spc.id, spc.post_id, spc.user_id, sp.author_id AS post_author_id
+       FROM social_post_comments spc
+       JOIN social_posts sp ON sp.id = spc.post_id
+       WHERE spc.id = $1::uuid`,
+      [commentId]
+    );
+    if ((cRes.rowCount ?? 0) === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Không tìm thấy bình luận.' });
+      return;
+    }
+
+    const row = cRes.rows[0];
+    const isAdmin = hasModeratorPrivilege(req);
+    if (row.user_id !== req.authUser.id && row.post_author_id !== req.authUser.id && !isAdmin) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Bạn không có quyền xóa bình luận này.' });
+      return;
+    }
+
+    await client.query(`DELETE FROM social_post_comments WHERE id = $1::uuid`, [commentId]);
+    const countRes = await client.query(
+      `UPDATE social_posts
+       SET comments_count = (
+         SELECT COUNT(*)::int FROM social_post_comments
+         WHERE post_id = $1::uuid AND COALESCE(is_hidden, FALSE) = FALSE
+       )
+       WHERE id = $1::uuid
+       RETURNING comments_count`,
+      [row.post_id]
+    );
+    await client.query('COMMIT');
+
+    res.json({
+      deleted: true,
+      postId: row.post_id,
+      commentsCount: countRes.rows[0]?.comments_count ?? 0,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error deleting comment:', err);
+    res.status(500).json({ error: 'Không thể xóa bình luận.' });
+  } finally {
+    client.release();
+  }
+});
+
+lfgRouter.post('/feed/posts/:id/report', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để báo cáo bài viết vi phạm.' });
+      return;
+    }
+    const postId = String(req.params.id);
+    if (!UUID_REGEX.test(postId)) {
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+
+    const reason = req.body?.reason ? String(req.body.reason).trim() : '';
+    if (!ALLOWED_REPORT_REASONS.has(reason)) {
+      res.status(400).json({ error: 'Lý do báo cáo không hợp lệ.' });
+      return;
+    }
+    const detail =
+      typeof req.body?.detail === 'string' ? req.body.detail.trim().slice(0, 300) : '';
+
+    await client.query('BEGIN');
+    const postRes = await client.query(
+      `SELECT id, author_id FROM social_posts WHERE id = $1::uuid`,
+      [postId]
+    );
+    if ((postRes.rowCount ?? 0) === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+      return;
+    }
+    if (postRes.rows[0].author_id === req.authUser.id) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ error: 'Bạn không thể tự báo cáo bài viết của chính mình.' });
+      return;
+    }
+
+    const ins = await client.query(
+      `INSERT INTO social_post_reports (post_id, reporter_id, reason, detail)
+       VALUES ($1::uuid, $2::uuid, $3::varchar, $4::text)
+       ON CONFLICT (post_id, reporter_id) DO NOTHING
+       RETURNING id`,
+      [postId, req.authUser.id, reason, detail]
+    );
+    if ((ins.rowCount ?? 0) === 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Bạn đã báo cáo bài viết này trước đó.' });
+      return;
+    }
+
+    const cntRes = await client.query(
+      `SELECT COUNT(*)::int AS report_count
+       FROM social_post_reports
+       WHERE post_id = $1::uuid AND status != 'dismissed'`,
+      [postId]
+    );
+    const reportCount = cntRes.rows[0]?.report_count ?? 1;
+    let autoHidden = false;
+    if (reportCount >= 3) {
+      await client.query(`UPDATE social_posts SET is_hidden = TRUE WHERE id = $1::uuid`, [postId]);
+      autoHidden = true;
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({ reported: true, reportCount, autoHidden });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error reporting post:', err);
+    res.status(500).json({ error: 'Không gửi được báo cáo bài viết.' });
+  } finally {
+    client.release();
   }
 });
 

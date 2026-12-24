@@ -143,7 +143,12 @@ export default function App() {
     const p = new URLSearchParams(window.location.search).get('party');
     return p || null;
   });
+  const [initialPulsePostId, setInitialPulsePostId] = useState<string | null>(() => {
+    const p = new URLSearchParams(window.location.search).get('post');
+    return p || null;
+  });
   const [lfgVenueFilterId, setLfgVenueFilterId] = useState<string | null>(null);
+  const [pulseVenueFilterId, setPulseVenueFilterId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialTabFromUrl);
   const [visualTab, setVisualTab] = useState<ActiveTab>(initialTabFromUrl);
@@ -180,8 +185,10 @@ export default function App() {
   const [loading, setLoading] = useState(() => !initialCachedPins);
 
   const [externalAddVenueTick, setExternalAddVenueTick] = useState(0);
+  const [externalPendingMapTick, setExternalPendingMapTick] = useState(0);
   const [externalCreateLfgTick, setExternalCreateLfgTick] = useState(0);
   const [externalSelectedVenueId, setExternalSelectedVenueId] = useState<string | null>(null);
+  const [initialGamerUsername, setInitialGamerUsername] = useState<string | null>(null);
   const [preselectedVenueForLfg, setPreselectedVenueForLfg] =
     useState<CyberVenue | null>(null);
 
@@ -205,6 +212,8 @@ export default function App() {
   selectedCityRef.current = selectedCity;
   const pinsRef = useRef<CyberVenuePin[]>(pins);
   pinsRef.current = pins;
+  const partiesRef = useRef<LfgParty[]>(parties);
+  partiesRef.current = parties;
 
   const notify = useCallback(
     (message: string, tone: 'default' | 'blue-tick' | 'error' = 'default') => {
@@ -238,8 +247,11 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const next = tabFromLocation(window.location.pathname, window.location.search);
-      const p = new URLSearchParams(window.location.search).get('party');
+      const qs = new URLSearchParams(window.location.search);
+      const p = qs.get('party');
+      const post = qs.get('post');
       if (p) setInitialLfgPartyId(p);
+      if (post) setInitialPulsePostId(post);
       setVisualTab(next);
       if (next === 'map') setMapMounted(true);
       startTransition(() => {
@@ -308,8 +320,22 @@ export default function App() {
           if (meRes?.user) setAuthUser(meRes.user);
           loadedTabsRef.current.add('lfg');
         } else if (tab === 'pulse') {
-          const feedRes = await xcoreApi.getFeedPosts();
+          const [feedRes, lfgRes] = await Promise.all([
+            xcoreApi.getFeedPosts({
+              city: selectedCityRef.current,
+              limit: 15,
+              ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+            }),
+            partiesRef.current.length === 0
+              ? xcoreApi
+                  .getLfgParties({
+                    ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+                  })
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
           setPosts(feedRes.posts);
+          if (lfgRes?.parties) setParties(lfgRes.parties);
           loadedTabsRef.current.add('pulse');
         } else if (tab === 'passport') {
           const gamersRes = await xcoreApi.getGamers();
@@ -581,6 +607,35 @@ export default function App() {
     [navigateToTab]
   );
 
+  const handleViewPulseAtVenue = useCallback(
+    (venueId: string) => {
+      setPulseVenueFilterId(venueId);
+      navigateToTab('pulse');
+    },
+    [navigateToTab]
+  );
+
+  const handleJumpToParty = useCallback(
+    (partyId: string) => {
+      setInitialLfgPartyId(partyId);
+      navigateToTab('lfg');
+    },
+    [navigateToTab]
+  );
+
+  const handleJumpToPendingVenuesOnMap = useCallback(() => {
+    setExternalPendingMapTick((n) => n + 1);
+    navigateToTab('map');
+  }, [navigateToTab]);
+
+  const handleOpenGamerProfile = useCallback(
+    (username: string) => {
+      setInitialGamerUsername(username);
+      navigateToTab('passport');
+    },
+    [navigateToTab]
+  );
+
   const handleJumpToVenueOnMap = useCallback(
     (venueId: string) => {
       const target = pinsRef.current.find((v) => v.id === venueId);
@@ -673,11 +728,13 @@ export default function App() {
                     currentGamer={currentGamer}
                     games={games}
                     externalOpenAddTick={externalAddVenueTick}
+                    externalPendingOnlyTick={externalPendingMapTick}
                     externalSelectedVenueId={externalSelectedVenueId}
                     onClearExternalSelectedVenue={() => setExternalSelectedVenueId(null)}
                     onRefreshData={() => loadTabData('map', undefined, undefined, true)}
                     onCreateLfgAtVenue={handleCreateLfgAtVenue}
                     onViewLfgAtVenue={handleViewVenueLfgs}
+                    onViewPulseAtVenue={handleViewPulseAtVenue}
                     onRequireAuth={handleRequireAuth}
                     onNotify={notify}
                   />
@@ -730,8 +787,19 @@ export default function App() {
                     posts={posts}
                     games={games}
                     venues={pins}
+                    parties={parties}
+                    regions={regions}
+                    selectedCity={selectedCity}
+                    userCoords={userCoords}
                     currentGamer={currentGamer}
+                    initialPostId={initialPulsePostId}
+                    onClearInitialPostId={() => setInitialPulsePostId(null)}
+                    initialVenueFilterId={pulseVenueFilterId}
+                    onClearInitialVenueFilterId={() => setPulseVenueFilterId(null)}
                     onJumpToVenueOnMap={handleJumpToVenueOnMap}
+                    onJumpToPendingVenuesOnMap={handleJumpToPendingVenuesOnMap}
+                    onJumpToParty={handleJumpToParty}
+                    onOpenGamerProfile={handleOpenGamerProfile}
                     onRequireAuth={handleRequireAuth}
                     onRefreshData={() => loadTabData('pulse')}
                     onNotify={notify}
@@ -748,6 +816,8 @@ export default function App() {
                     currentGamer={currentGamer}
                     games={games}
                     regions={regions}
+                    initialGamerUsername={initialGamerUsername}
+                    onClearInitialGamerUsername={() => setInitialGamerUsername(null)}
                     onUpdateGpsLocation={handleUpdateGpsLocation}
                     updatingGps={updatingGps}
                     onRequireAuth={handleRequireAuth}

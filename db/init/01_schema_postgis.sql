@@ -240,7 +240,58 @@ CREATE TABLE IF NOT EXISTS social_posts (
     venue_id UUID REFERENCES cyber_venues(id) ON DELETE SET NULL,
     post_tag VARCHAR(32) NOT NULL DEFAULT 'review_quan' CHECK (post_tag IN ('review_quan', 'tim_team', 'highlight', 'giai_phong_trao')),
     content TEXT NOT NULL,
+    rating_stars SMALLINT CHECK (rating_stars IS NULL OR (rating_stars >= 1 AND rating_stars <= 5)),
+    reported_price_vnd INT CHECK (reported_price_vnd IS NULL OR (reported_price_vnd >= 0 AND reported_price_vnd <= 500000)),
+    experience_tags TEXT[] NOT NULL DEFAULT '{}',
+    image_url TEXT,
+    linked_party_id UUID REFERENCES lfg_parties(id) ON DELETE SET NULL,
+    is_verified_visit BOOLEAN NOT NULL DEFAULT FALSE,
     likes_count INT NOT NULL DEFAULT 0,
+    comments_count INT NOT NULL DEFAULT 0,
+    is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS social_post_likes (
+    post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (post_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS social_post_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
     is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS social_post_bookmarks (
+    post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (post_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS social_post_reports (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id UUID NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
+    reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reason VARCHAR(64) NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    status VARCHAR(24) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reviewed', 'dismissed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (post_id, reporter_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_social_posts_feed ON social_posts (is_hidden, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_social_posts_tag_created ON social_posts (post_tag, created_at DESC) WHERE is_hidden = FALSE;
+CREATE INDEX IF NOT EXISTS idx_social_posts_venue ON social_posts (venue_id, created_at DESC) WHERE venue_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_social_posts_author ON social_posts (author_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_post_comments_post ON social_post_comments (post_id, created_at ASC) WHERE is_hidden = FALSE;
+CREATE INDEX IF NOT EXISTS idx_social_post_bookmarks_user ON social_post_bookmarks (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_post_reports_post ON social_post_reports (post_id, status);
+
